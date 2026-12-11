@@ -20,9 +20,17 @@
 
 .book-spread {
   box-shadow:
-    0 22px 52px -12px rgba(0, 0, 0, 0.18),
-    0 4px 14px -4px rgba(0, 0, 0, 0.08),
+    0 24px 56px -12px rgba(0, 0, 0, 0.2),
+    0 4px 16px -4px rgba(0, 0, 0, 0.09),
     0 0 0 1px rgba(0, 0, 0, 0.06);
+  will-change: transform;
+}
+
+.page-sheet {
+  position: relative;
+  overflow: hidden;
+  color: #1f1f1f;
+  will-change: transform, opacity;
 }
 
 .page-left::after {
@@ -45,6 +53,11 @@
   z-index: 25;
 }
 
+.single-mode .page-left::after,
+.single-mode .page-right::before {
+  display: none;
+}
+
 .prose-cn {
   text-align: justify;
   text-justify: inter-ideograph;
@@ -54,11 +67,125 @@
   white-space: pre-wrap;
 }
 
+/* KagamiMD 克制纸感光标与选区 */
+body[data-mode="text"] .block-editable {
+  cursor: text;
+  border-radius: 2px;
+  min-height: 1.5em;
+  caret-color: var(--book-caret, #1f1f1f);
+  transition: background-color 140ms ease;
+}
+body[data-mode="text"] .block-editable::selection,
+body[data-mode="text"] .block-editable *::selection {
+  background: rgba(140, 118, 96, 0.2);
+}
+body[data-mode="text"] .block-editable:hover {
+  background: rgba(31, 31, 31, 0.025);
+}
+body[data-mode="text"] .block-editable:focus {
+  background: rgba(31, 31, 31, 0.042);
+}
+body:not([data-mode="text"]) .block-editable {
+  user-select: none;
+}
+
+/* 互斥编辑模式物理隔离：调装饰时正文层彻底穿透，水印在文字下方也能一抓即拖 */
+.decor-item {
+  touch-action: none;
+  outline: 1px solid transparent;
+  outline-offset: 3px;
+  transition: outline-color 150ms ease;
+  user-select: none;
+  will-change: transform;
+}
+body:not([data-mode="decor"]) .decor-item {
+  pointer-events: none !important;
+  cursor: default;
+}
 body[data-mode="decor"] .page-inner,
 body[data-mode="decor"] .page-inner * {
   pointer-events: none !important;
 }
+body[data-mode="decor"] .decor-item {
+  pointer-events: auto !important;
+  cursor: grab;
+  outline: 1.5px dashed rgba(124, 58, 237, 0.8);
+}
+body[data-mode="decor"] .decor-item.is-dragging {
+  cursor: grabbing;
+  outline: 1.5px solid rgba(124, 58, 237, 0.98);
+}
+body[data-mode="decor"] .decor-item.is-unsafe {
+  outline: 1.5px solid rgba(220, 38, 38, 0.92);
+}
 
-body:not([data-mode="decor"]) .decor-node {
-  pointer-events: none !important;
+/* 调间距模式：60fps 原地拖拽热区 */
+.v-gap-handle {
+  position: relative;
+  touch-action: none;
+  user-select: none;
+}
+.v-gap-handle .gap-bar {
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+body:not([data-mode="spacing"]) .v-gap-handle {
+  pointer-events: none;
+  cursor: default;
+}
+body[data-mode="spacing"] .v-gap-handle {
+  pointer-events: auto;
+  cursor: ns-resize;
+}
+body[data-mode="spacing"] .v-gap-handle::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -6px;
+  bottom: -6px;
+  z-index: 5;
+}
+body[data-mode="spacing"] .v-gap-handle .gap-bar {
+  opacity: 0.6;
+}
+body[data-mode="spacing"] .v-gap-handle:hover .gap-bar,
+body[data-mode="spacing"] .v-gap-handle.is-dragging .gap-bar {
+  opacity: 1;
+}
+
+/* 共用滑动胶囊 */
+.pill-group {
+  position: relative;
+}
+.shared-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  transform-origin: center center;
+  will-change: transform;
+  z-index: 0;
+}
+.pill-group > button {
+  position: relative;
+  z-index: 1;
+}
+
+input[type="range"].studio-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  border-radius: 999px;
+  background: #e7e5e4;
+  outline: none;
+}
+input[type="range"].studio-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #1c1b19;
+  cursor: pointer;
 }
