@@ -1,0 +1,217 @@
+export type TemplateId = 'standard' | 'route-modern';
+export type CanvasEditMode = 'preview' | 'text' | 'spacing' | 'decor';
+export type BindingType = 'perfect' | 'smyth-sewn' | 'saddle-stitch' | 'exposed-spine';
+export type PaperSize = 'a5' | 'b6' | 'a6' | 'custom';
+export type AlignMode = 'left' | 'center' | 'right' | 'justify';
+export type HeaderLineStyle = 'solid' | 'dashed' | 'double' | 'none';
+export type PageNumFormat = 'arabic' | 'dash' | 'pad' | 'cn';
+export type PageNumPosition = 'outside' | 'center' | 'inside';
+
+/** 页面类型母版分类（用于百页级筛选 & 左侧目录树彩色联动） */
+export type PageMasterClass =
+  | 'front-toc'
+  | 'chapter-opener'
+  | 'body-even'
+  | 'body-odd'
+  | 'special-page'
+  | 'back-matter';
+
+export interface PageScopeRule {
+  masterClasses: PageMasterClass[];
+  chapterIds?: string[];
+  customTags?: string[];
+  includePages?: number[];
+  excludePages?: number[];
+}
+
+export type TextRoleId =
+  | 'chapterNum'
+  | 'chapterTitle'
+  | 'chapterAuthor'
+  | 'sectionNum'
+  | 'sectionTitle'
+  | 'body'
+  | 'bodyStrong'
+  | 'quote'
+  | 'footnote'
+  | 'header'
+  | 'pageNum';
+
+export interface TextRoleToken {
+  fontId: string;
+  fontWeight: 300 | 400 | 500 | 600 | 700;
+  /** 独立字号；roles.body.fontSizePt 为全书正文字号与版心网格的唯一真相源 */
+  fontSizePt: number;
+  color: string;
+  align: AlignMode;
+  trackingEm?: number;
+  offsetMm?: { dx: number; dy: number };
+}
+
+export type BlockType =
+  | 'paragraph'
+  | 'section'
+  | 'scene-break'
+  | 'letter'
+  | 'poem'
+  | 'image';
+
+export interface ContentBlock {
+  id: string;
+  type: BlockType;
+  /** 保留原始行内标记（如 **加粗**、[^1]），用于活预览展开与逐字节保真 */
+  raw: string;
+  number?: string;
+  title?: string;
+  signature?: string;
+  date?: string;
+  assetId?: string;
+  widthPercent?: number;
+  caption?: string;
+}
+
+export type ChapterKind = 'preface' | 'chapter' | 'interlude' | 'afterword';
+
+export interface ChapterMeta {
+  id: string;
+  kind: ChapterKind;
+  number?: string;
+  title: string;
+  subtitle?: string;
+  /** 合志支持：单篇独立作者署名（留空时沿用全书默认作者） */
+  author?: string;
+  tags: string[];
+  wordCount: number;
+}
+
+export interface DecorationLayer {
+  id: string;
+  name: string;
+  /** 'builtin:botanical' | 'builtin:route-badge' | IndexedDB assetId */
+  assetId: string;
+  visible: boolean;
+  locked: boolean;
+  zLayer: 'underlay' | 'overlay';
+  zIndex: number;
+  xPct: number;
+  yPct: number;
+  sizeMm: number;
+  rotationDeg: number;
+  opacity: number;
+  scope: PageScopeRule;
+}
+
+export interface BookStyle {
+  templateId: TemplateId;
+  paper: {
+    size: PaperSize;
+    customMm?: { width: number; height: number };
+    binding: BindingType;
+    bleedMm: 0 | 3 | 5;
+    paperWeightGsm: 70 | 80 | 100;
+    paperType: 'dowling' | 'bulky-novel' | 'coated';
+    paperBgPreview: string;
+  };
+  margins: {
+    topMm: number;
+    bottomMm: number;
+    insideMm: number;
+    outsideMm: number;
+    mirrorOddEven: boolean;
+  };
+  typography: {
+    leadingRatio: number;
+    paragraphGapPt: number;
+    firstLineIndentEm: number;
+    sceneBreakGapPt: number;
+    sceneBreakSymbol: string;
+    accentColor: string;
+    widowOrphanGuard: boolean;
+  };
+  headerFooter: {
+    showHeader: boolean;
+    headerEven: string;
+    headerOddMode: 'chapter-title' | 'custom';
+    headerOddCustom: string;
+    headerLineStyle: HeaderLineStyle;
+    showPageNum: boolean;
+    pageNumPos: PageNumPosition;
+    pageNumFmt: PageNumFormat;
+    showFootnote: boolean;
+    footnoteStyle: 'circled' | 'bracket';
+  };
+  toc: {
+    enabled: boolean;
+    versoBlank: boolean;
+    title: string;
+    subtitle: string;
+    style: 'standard' | 'modern-serif';
+  };
+  /** 11 类核心文本角色（roles.body.fontSizePt 与版心严格单源联动） */
+  roles: Record<TextRoleId, TextRoleToken>;
+}
+
+export interface BookSnapshot {
+  id: string;
+  label: string;
+  createdAt: number;
+  style: BookStyle;
+  decorLayers: DecorationLayer[];
+}
+
+export interface BookProject {
+  id: string;
+  schemaVersion: number;
+  createdAt: number;
+  updatedAt: number;
+  /** 是否为多作者合志模式 */
+  isAnthology: boolean;
+  meta: {
+    title: string;
+    subtitle?: string;
+    author: string;
+    editionNote?: string;
+  };
+  chapterOrder: string[];
+  chapters: Record<string, ChapterMeta>;
+  style: BookStyle;
+  decorLayers: DecorationLayer[];
+  snapshots: BookSnapshot[];
+}
+
+export interface TemplateRecord {
+  id: string;
+  name: string;
+  source: 'builtin' | 'user-created' | 'imported';
+  favorite: boolean;
+  tags: string[];
+  author?: string;
+  createdAt: number;
+  updatedAt: number;
+  styleSnapshot: BookStyle;
+  decorLayers: DecorationLayer[];
+  requiredFontIds: string[];
+}
+
+export interface TemplateApplySlices {
+  paperAndMargins: boolean;
+  rolesAndFonts: boolean;
+  headerFooterAndBreak: boolean;
+  decorLayers: boolean;
+}
+
+export interface FontDescriptor {
+  id: string;
+  displayName: string;
+  typstFamily: string;
+  cssClass: string;
+  pool: 'body-safe' | 'display-flavor' | 'user-uploaded';
+  note: string;
+  sample: string;
+}
+
+export interface MissingFontNotice {
+  requestedFontId: string;
+  fallbackFontId: string;
+  affectedRoles: TextRoleId[];
+}
