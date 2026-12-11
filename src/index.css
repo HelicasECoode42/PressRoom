@@ -19,6 +19,8 @@
 }
 
 .book-spread {
+  position: relative;
+  perspective: 2000px;
   box-shadow:
     0 24px 56px -12px rgba(0, 0, 0, 0.2),
     0 4px 16px -4px rgba(0, 0, 0, 0.09),
@@ -33,12 +35,13 @@
   will-change: transform, opacity;
 }
 
+/* 装订方式物理中缝阴影差异：胶装吃口深、锁线平摊浅、骑马钉锐折痕 */
 .page-left::after {
   content: "";
   position: absolute;
   inset: 0 0 0 auto;
-  width: 24px;
-  background: linear-gradient(to left, rgba(0, 0, 0, 0.085), rgba(0, 0, 0, 0.02) 45%, transparent);
+  width: 28px;
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.13), rgba(0, 0, 0, 0.035) 45%, transparent);
   pointer-events: none;
   z-index: 25;
 }
@@ -47,10 +50,64 @@
   content: "";
   position: absolute;
   inset: 0 auto 0 0;
-  width: 24px;
-  background: linear-gradient(to right, rgba(0, 0, 0, 0.095), rgba(0, 0, 0, 0.02) 45%, transparent);
+  width: 28px;
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.035) 45%, transparent);
   pointer-events: none;
   z-index: 25;
+}
+
+.book-spread[data-binding="smyth-sewn"] .page-left::after,
+.book-spread[data-binding="smyth-sewn"] .page-right::before {
+  width: 18px;
+  opacity: 0.65;
+}
+
+.book-spread[data-binding="saddle-stitch"] .page-left::after,
+.book-spread[data-binding="saddle-stitch"] .page-right::before {
+  width: 8px;
+  opacity: 0.45;
+}
+
+/* 真实 3D 翻页纸叶层 */
+.page-turn-leaf {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+  transform-style: preserve-3d;
+  pointer-events: none;
+  z-index: 45;
+  will-change: transform;
+}
+.page-turn-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  overflow: hidden;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+}
+.page-turn-face-back {
+  transform: rotateY(180deg);
+}
+
+@keyframes auditSpotlight {
+  0% {
+    background-color: rgba(245, 158, 11, 0.36);
+    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.65);
+  }
+  55% {
+    background-color: rgba(245, 158, 11, 0.24);
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.45);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+  }
+}
+.audit-spotlight {
+  border-radius: 3px;
+  animation: auditSpotlight 2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .single-mode .page-left::after,
@@ -109,7 +166,10 @@ body[data-mode="decor"] .page-inner * {
 body[data-mode="decor"] .decor-item {
   pointer-events: auto !important;
   cursor: grab;
-  outline: 1.5px dashed rgba(124, 58, 237, 0.8);
+  outline: 1.5px dashed rgba(124, 58, 237, 0.55);
+}
+body[data-mode="decor"] .decor-item.is-selected {
+  outline: 1.5px solid rgba(124, 58, 237, 0.98);
 }
 body[data-mode="decor"] .decor-item.is-dragging {
   cursor: grabbing;
@@ -117,6 +177,13 @@ body[data-mode="decor"] .decor-item.is-dragging {
 }
 body[data-mode="decor"] .decor-item.is-unsafe {
   outline: 1.5px solid rgba(220, 38, 38, 0.92);
+}
+.decor-resize-handle {
+  display: none;
+}
+body[data-mode="decor"] .decor-item.is-selected .decor-resize-handle,
+body[data-mode="decor"] .decor-item:hover .decor-resize-handle {
+  display: flex;
 }
 
 /* 调间距模式：60fps 原地拖拽热区 */

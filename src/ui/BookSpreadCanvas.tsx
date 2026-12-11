@@ -9,7 +9,7 @@ import type {
   FontDescriptor,
   PageMasterClass,
 } from '../core/schema/types';
-import { EASE_IO, EASE_OUT, getMotionDuration, prefersReducedMotion } from './motion';
+import { EASE_OUT, getMotionDuration, prefersReducedMotion } from './motion';
 
 export interface PaginatedChapterStart {
   chapterId: string;
@@ -44,6 +44,12 @@ interface PaginatedPage {
   usedH: number;
 }
 
+export interface BlockLocation {
+  chapterId: string;
+  pageNumber: number;
+  spreadIndex: number;
+}
+
 interface Props {
   book: BookProject;
   blocksMap: Record<string, ContentBlock[]>;
@@ -53,16 +59,21 @@ interface Props {
   singlePage: boolean;
   spread: number;
   pageTurnSignal: { dir: number; trigger: 'pointer' | 'keyboard'; seq: number };
+  highlightBlockSignal: { blockId: string; seq: number } | null;
+  activeDecorId: string | null;
   decorUploadUrls: Record<string, string>;
   onSpreadChange: (nextSpread: number, trigger?: 'pointer' | 'keyboard') => void;
   onPaginationComputed: (info: {
     totalPhysicalPages: number;
     totalSpreads: number;
     chapterStarts: PaginatedChapterStart[];
+    blockLocations: Record<string, BlockLocation>;
   }) => void;
   onUpdateChapterBlocks: (chapterId: string, blocks: ContentBlock[]) => void;
   onUpdateSpacing: (kind: 'para' | 'break', valuePt: number) => void;
+  onSelectDecor: (layerId: string) => void;
   onUpdateDecorPos: (layerId: string, xPct: number, yPct: number) => void;
+  onUpdateDecorSize: (layerId: string, sizeMm: number) => void;
   onToast: (msg: string) => void;
 }
 
@@ -89,12 +100,16 @@ export function BookSpreadCanvas({
   singlePage,
   spread,
   pageTurnSignal,
+  highlightBlockSignal,
+  activeDecorId,
   decorUploadUrls,
   onSpreadChange,
   onPaginationComputed,
   onUpdateChapterBlocks,
   onUpdateSpacing,
+  onSelectDecor,
   onUpdateDecorPos,
+  onUpdateDecorSize,
   onToast,
 }: Props) {
   const spreadViewRef = useRef<HTMLDivElement | null>(null);
@@ -102,12 +117,16 @@ export function BookSpreadCanvas({
   const leftPageRef = useRef<HTMLDivElement | null>(null);
   const rightPageRef = useRef<HTMLDivElement | null>(null);
   const measureRef = useRef<HTMLDivElement | null>(null);
+  const lastSnapRef = useRef<{ leftHtml: string; rightHtml: string }>({ leftHtml: '', rightHtml: '' });
+  const flipAnimRef = useRef<Animation | null>(null);
+  const activeLeafRef = useRef<HTMLDivElement | null>(null);
 
   const [measuredPageW, setMeasuredPageW] = useState(390);
   const [pages, setPages] = useState<PaginatedPage[]>([]);
   const [chapterStarts, setChapterStarts] = useState<PaginatedChapterStart[]>([]);
   const [liveDragParaGap, setLiveDragParaGap] = useState<number | null>(null);
   const [liveDragBreakGap, setLiveDragBreakGap] = useState<number | null>(null);
+  const [liveResizeBadge, setLiveResizeBadge] = useState<{ layerId: string; sizeMm: number } | null>(null);
 
   const suppressBlurRef = useRef(false);
   const pendingFocusRef = useRef<{ chapterId: string; blockId: string; offset: number } | null>(null);
@@ -280,10 +299,29 @@ export function BookSpreadCanvas({
         }
 
         if (blk.type === 'section') {
+          const secTopPx = activeP.items.length > 0 ? +(18 * 0.352778 * mm).toFixed(1) : 0;
+          const secBotPx = +(8.5 * 0.352778 * mm).toFixed(1);
           const h = measureHtml(
-            `<div style="padding-bottom:${(3 * mm).toFixed(1)}px"><span style="font-size:${secNumPx}px">${escapeHtml(blk.number ?? '')}</span> <span style="font-size:${secTitlePx}px">${escapeHtml(blk.title ?? blk.raw)}</span></div>`,
+            `<div style="padding-top:${secTopPx}px;padding-bottom:${secBotPx}px"><span style="font-size:${secNumPx}px">${escapeHtml(blk.number ?? '')}</span> <span style="font-size:${secTitlePx}px">${escapeHtml(blk.title ?? blk.raw)}</span></div>`,
           );
-          if (activeP.usedH + h > boxH) openPage(chId, ch.title, ch.tags, ch.kind, false);
+          if (activeP.usedH + h > boxH) {
+            openPage(chId, ch.title, ch.tags, ch.kind, false);
+            const freshH = measureHtml(
+              `<div style="padding-bottom:${secBotPx}px"><span style="font-size:${secNumPx}px">${escapeHtml(blk.number ?? '')}</span> <span style="font-size:${secTitlePx}px">${escapeHtml(blk.title ?? blk.raw)}</span></div>`,
+            );
+            curPage!.items.push({
+              chapterId: chId,
+              blockId: blk.id,
+              type: 'section',
+              raw: blk.raw,
+              number: blk.number,
+              title: blk.title,
+              sliceStart: 0,
+              sliceEnd: blk.raw.length,
+            });
+            curPage!.usedH += freshH;
+            continue;
+          }
           curPage!.items.push({
             chapterId: chId,
             blockId: blk.id,
@@ -392,25 +430,166 @@ export function BookSpreadCanvas({
     const totalPhysicalPages = frontCount + nextPages.length;
     const totalSpreads = Math.max(1, (frontCount > 0 ? 1 : 0) + Math.ceil(nextPages.length / 2));
 
+    const blockLocations: Record<string, BlockLocation> = {};
+    nextPages.forEach((pg, pgIdx) => {
+      const spreadIdx = (frontCount > 0 ? 1 : 0) + Math.floor(pgIdx / 2);
+      for (const it of pg.items) {
+        if (!blockLocations[it.blockId]) {
+          blockLocations[it.blockId] = {
+            chapterId: it.chapterId,
+            pageNumber: pg.pageNumber,
+            spreadIndex: spreadIdx,
+          };
+        }
+      }
+    });
+
     setPages(nextPages);
     setChapterStarts(nextStarts);
-    onPaginationComputed({ totalPhysicalPages, totalSpreads, chapterStarts: nextStarts });
+    onPaginationComputed({ totalPhysicalPages, totalSpreads, chapterStarts: nextStarts, blockLocations });
   }, [allFonts, blocksMap, book, formatInlineCollapsed, grid.typeBoxHeightMm, grid.typeBoxWidthMm, mm, onPaginationComputed]);
 
-  // 翻页方向滑入动画（可中途打断、无输入锁定）
+  // 真实 3D 物理纸页翻动动画（绕中缝折痕 rotateY 180° + 纸面正反双面 + 实时折光投影，可中途打断）
   useLayoutEffect(() => {
-    if (!pageTurnSignal.dir || pageTurnSignal.seq === 0) return;
-    const dur = getMotionDuration(340, pageTurnSignal.trigger);
-    const dx = prefersReducedMotion() ? 0 : pageTurnSignal.dir * 22;
-    const kf = [
-      { transform: `translate3d(${dx}px, 0, 0)`, opacity: 0.15 },
-      { transform: 'translate3d(0, 0, 0)', opacity: 1 },
-    ];
-    const inL = leftPageRef.current?.querySelector('.page-inner');
-    const inR = rightPageRef.current?.querySelector('.page-inner');
-    inL?.animate(kf, { duration: dur, easing: EASE_IO });
-    inR?.animate(kf, { duration: dur, easing: EASE_IO });
-  }, [pageTurnSignal]);
+    const container = bookContainerRef.current;
+    const leftEl = leftPageRef.current;
+    const rightEl = rightPageRef.current;
+    const prevSnap = lastSnapRef.current;
+
+    const cleanupLeaf = () => {
+      if (flipAnimRef.current) {
+        flipAnimRef.current.cancel();
+        flipAnimRef.current = null;
+      }
+      if (activeLeafRef.current) {
+        activeLeafRef.current.remove();
+        activeLeafRef.current = null;
+      }
+    };
+
+    if (pageTurnSignal.dir && pageTurnSignal.seq > 0 && container && leftEl && rightEl) {
+      cleanupLeaf();
+      const dur = getMotionDuration(560, pageTurnSignal.trigger);
+      const reduced = prefersReducedMotion();
+
+      if (reduced) {
+        const fadeKf = [{ opacity: 0.2 }, { opacity: 1 }];
+        leftEl.animate(fadeKf, { duration: 150, easing: 'ease-out' });
+        rightEl.animate(fadeKf, { duration: 150, easing: 'ease-out' });
+      } else if (singlePage) {
+        const dir = pageTurnSignal.dir;
+        rightEl.style.transformOrigin = dir > 0 ? 'left center' : 'right center';
+        const anim = rightEl.animate(
+          [
+            { transform: `rotateY(${dir > 0 ? 28 : -28}deg)`, opacity: 0.55 },
+            { transform: 'rotateY(0deg)', opacity: 1 },
+          ],
+          { duration: getMotionDuration(380, pageTurnSignal.trigger), easing: EASE_OUT },
+        );
+        anim.onfinish = () => {
+          rightEl.style.transformOrigin = '';
+        };
+      } else if (prevSnap.leftHtml || prevSnap.rightHtml) {
+        const forward = pageTurnSignal.dir > 0;
+        const bg = book.style.paper.paperBgPreview || '#fdfcf9';
+        const leaf = document.createElement('div');
+        leaf.className = 'page-turn-leaf';
+        leaf.style.left = forward ? '50%' : '0';
+        leaf.style.transformOrigin = forward ? 'left center' : 'right center';
+
+        const front = document.createElement('div');
+        front.className = 'page-turn-face';
+        front.style.background = bg;
+        front.innerHTML = forward ? prevSnap.rightHtml : prevSnap.leftHtml;
+
+        const back = document.createElement('div');
+        back.className = 'page-turn-face page-turn-face-back';
+        back.style.background = bg;
+        back.innerHTML = forward ? leftEl.innerHTML : rightEl.innerHTML;
+
+        const sheenFront = document.createElement('div');
+        sheenFront.style.cssText =
+          'position:absolute;inset:0;pointer-events:none;background:linear-gradient(to right, rgba(0,0,0,0.14), rgba(255,255,255,0.08) 38%, transparent 72%);';
+        front.appendChild(sheenFront);
+
+        const sheenBack = document.createElement('div');
+        sheenBack.style.cssText =
+          'position:absolute;inset:0;pointer-events:none;background:linear-gradient(to left, rgba(0,0,0,0.14), rgba(255,255,255,0.08) 38%, transparent 72%);';
+        back.appendChild(sheenBack);
+
+        leaf.appendChild(front);
+        leaf.appendChild(back);
+        container.appendChild(leaf);
+        activeLeafRef.current = leaf;
+
+        // 翻页落地一侧先保持原页，待纸页翻到 50% 后自然显露新页
+        const incomingEl = forward ? leftEl : rightEl;
+        const incomingAnim = incomingEl.animate(
+          [
+            { opacity: 0.15, offset: 0 },
+            { opacity: 0.15, offset: 0.48 },
+            { opacity: 1, offset: 0.56 },
+            { opacity: 1, offset: 1 },
+          ],
+          { duration: dur, easing: 'linear' },
+        );
+
+        const anim = leaf.animate(
+          forward
+            ? [
+                { transform: 'rotateY(0deg)' },
+                { transform: 'rotateY(-90deg)', offset: 0.48 },
+                { transform: 'rotateY(-180deg)' },
+              ]
+            : [
+                { transform: 'rotateY(0deg)' },
+                { transform: 'rotateY(90deg)', offset: 0.48 },
+                { transform: 'rotateY(180deg)' },
+              ],
+          { duration: dur, easing: 'cubic-bezier(0.28, 0.72, 0.22, 1)' },
+        );
+        flipAnimRef.current = anim;
+        anim.onfinish = () => {
+          incomingAnim.cancel();
+          cleanupLeaf();
+        };
+        anim.oncancel = () => {
+          incomingAnim.cancel();
+          leaf.remove();
+        };
+      }
+    }
+
+    // 拍下本帧稳定状态供下一次翻页作翻出面使用
+    if (leftEl && rightEl) {
+      lastSnapRef.current = {
+        leftHtml: leftEl.innerHTML,
+        rightHtml: rightEl.innerHTML,
+      };
+    }
+
+    return () => {
+      cleanupLeaf();
+    };
+  }, [pageTurnSignal, spread, pages, singlePage, book.style.paper.paperBgPreview]);
+
+  // 审稿问题点击回跳：定位并高亮闪烁对应段落
+  useEffect(() => {
+    if (!highlightBlockSignal) return;
+    const raf = requestAnimationFrame(() => {
+      const target = document.querySelector<HTMLElement>(`.block-editable[data-bid="${highlightBlockSignal.blockId}"]`);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.classList.remove('audit-spotlight');
+        void target.offsetWidth;
+        target.classList.add('audit-spotlight');
+        if (mode === 'text') {
+          target.focus({ preventScroll: true });
+        }
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [highlightBlockSignal, mode, spread, pages]);
 
   // 单页放大 <-> 恢复对页 FLIP 连续变形
   useLayoutEffect(() => {
@@ -552,7 +731,9 @@ export function BookSpreadCanvas({
   // 60fps 零遮挡装饰图拖拽（拾起 0.86 缩放 + 置顶，松手弹性回落原层级）
   const startDecorDrag = (e: React.PointerEvent<HTMLDivElement>, layer: DecorationLayer) => {
     if (mode !== 'decor' || layer.locked) return;
+    if ((e.target as HTMLElement).closest('.decor-resize-handle')) return;
     e.preventDefault();
+    onSelectDecor(layer.id);
     const node = e.currentTarget;
     const pageEl = node.closest('.page-sheet') as HTMLElement | null;
     if (!pageEl) return;
@@ -621,6 +802,51 @@ export function BookSpreadCanvas({
     node.addEventListener('pointercancel', onUp);
   };
 
+  // 60fps 画布角点直接拖拽缩放装饰图（原地改尺寸 + 实时 mm 角标，松手提交）
+  const startDecorResize = (e: React.PointerEvent<HTMLDivElement>, layer: DecorationLayer) => {
+    if (mode !== 'decor' || layer.locked) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onSelectDecor(layer.id);
+    const handle = e.currentTarget;
+    const itemEl = handle.closest('.decor-item') as HTMLElement | null;
+    if (!itemEl) return;
+
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origMm = layer.sizeMm;
+    let curMm = origMm;
+    const mediaEl = itemEl.querySelector<HTMLElement>('[data-decor-scalable]');
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      const deltaPx = (dx + dy) * 0.65;
+      curMm = Math.max(8, Math.min(120, Math.round(origMm + deltaPx / mm)));
+      const nextPx = +(curMm * mm).toFixed(1);
+      if (mediaEl) {
+        mediaEl.style.width = `${nextPx}px`;
+        if (mediaEl.tagName.toLowerCase() === 'svg') {
+          mediaEl.style.height = `${nextPx}px`;
+        }
+      }
+      setLiveResizeBadge({ layerId: layer.id, sizeMm: curMm });
+    };
+
+    const onUp = () => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
+      setLiveResizeBadge(null);
+      onUpdateDecorSize(layer.id, curMm);
+    };
+
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
+  };
+
   // 格式化页码
   const fmtPageNum = (n: number) => {
     const f = book.style.headerFooter.pageNumFmt;
@@ -653,11 +879,13 @@ export function BookSpreadCanvas({
       .map((layer) => {
         const sizePx = +(layer.sizeMm * mm).toFixed(1);
         const unsafe = isDecorUnsafe(layer);
+        const selected = activeDecorId === layer.id;
+        const badgeMm = liveResizeBadge?.layerId === layer.id ? liveResizeBadge.sizeMm : null;
         return (
           <div
             key={`${layer.id}-p${pageNumber}`}
             onPointerDown={(e) => startDecorDrag(e, layer)}
-            className={`decor-item absolute ${layer.zLayer === 'underlay' ? 'z-0' : 'z-20'} ${unsafe ? 'is-unsafe' : ''}`}
+            className={`decor-item absolute ${layer.zLayer === 'underlay' ? 'z-0' : 'z-20'} ${selected ? 'is-selected' : ''} ${unsafe ? 'is-unsafe' : ''}`}
             style={{
               left: `${layer.xPct}%`,
               top: `${layer.yPct}%`,
@@ -667,6 +895,7 @@ export function BookSpreadCanvas({
           >
             {decorUploadUrls[layer.assetId] ? (
               <img
+                data-decor-scalable
                 src={decorUploadUrls[layer.assetId]}
                 alt={layer.name}
                 draggable={false}
@@ -674,18 +903,20 @@ export function BookSpreadCanvas({
               />
             ) : layer.assetId === 'builtin:route-badge' ? (
               <div
+                data-decor-scalable
                 className="px-2 py-0.5 rounded-sm border font-en-serif tracking-[0.18em] flex items-center gap-1.5 bg-[#FAF9F6]/85 whitespace-nowrap"
                 style={{
+                  width: `${Math.max(54, sizePx * 1.4).toFixed(1)}px`,
                   fontSize: `${Math.max(8, sizePx * 0.18).toFixed(1)}px`,
                   color: book.style.typography.accentColor,
                   borderColor: book.style.typography.accentColor,
                 }}
               >
-                <span className="w-1.5 h-1.5 rounded-full" style={{ background: book.style.typography.accentColor }} />
+                <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: book.style.typography.accentColor }} />
                 STA.01
               </div>
             ) : (
-              <svg width={sizePx} height={sizePx} viewBox="0 0 48 48" fill="none">
+              <svg data-decor-scalable width={sizePx} height={sizePx} viewBox="0 0 48 48" fill="none">
                 <path
                   d="M4 24C14 24 24 14 24 4C24 14 34 24 44 24C34 24 24 34 24 44C24 34 14 24 4 24Z"
                   stroke={book.style.typography.accentColor}
@@ -694,30 +925,134 @@ export function BookSpreadCanvas({
                 <circle cx="24" cy="24" r="3.5" stroke={book.style.typography.accentColor} strokeWidth="1" />
               </svg>
             )}
+            {/* 画布右下角直接拖拽缩放手柄 */}
+            <div
+              onPointerDown={(e) => startDecorResize(e, layer)}
+              title="拖拽缩放图片尺寸"
+              className="decor-resize-handle absolute -right-2 -bottom-2 w-4 h-4 rounded-full bg-violet-600 border-2 border-white shadow cursor-nwse-resize items-center justify-center text-[8px] text-white"
+            >
+              ⤡
+            </div>
+            {badgeMm !== null && (
+              <div className="absolute -top-5 left-0 px-1.5 py-0.5 rounded bg-violet-700 text-white text-[9px] font-mono whitespace-nowrap pointer-events-none">
+                {badgeMm} mm
+              </div>
+            )}
           </div>
         );
       });
 
   const renderGuides = (isRight: boolean) => {
     if (!showGuides) return null;
+    const binding = book.style.paper.binding;
+    const isSaddle = binding === 'saddle-stitch';
     const bleedPx = +(grid.bleedMm * mm).toFixed(2);
-    const boxL = +((grid.bleedMm + (isRight ? book.style.margins.insideMm : book.style.margins.outsideMm)) * mm).toFixed(2);
-    const boxR = +((grid.bleedMm + (isRight ? book.style.margins.outsideMm : book.style.margins.insideMm)) * mm).toFixed(2);
+    const insideBleedMm = isSaddle ? 0 : grid.bleedMm;
+    const insideBleedPx = +(insideBleedMm * mm).toFixed(2);
+
+    const boxL = +((isRight ? insideBleedMm + book.style.margins.insideMm : grid.bleedMm + book.style.margins.outsideMm) * mm).toFixed(2);
+    const boxR = +((isRight ? grid.bleedMm + book.style.margins.outsideMm : insideBleedMm + book.style.margins.insideMm) * mm).toFixed(2);
     const boxT = +((grid.bleedMm + book.style.margins.topMm) * mm).toFixed(2);
     const boxB = +((grid.bleedMm + book.style.margins.bottomMm) * mm).toFixed(2);
+
+    // 装订安全订口线（相对中缝的距离）
+    const safeInsidePx = +((insideBleedMm + grid.minInsideMm) * mm).toFixed(2);
+    // 胶装铣背+翻阅吃口阴影宽度（约 6mm）；锁线约 3.5mm；骑马钉中缝 1.5mm
+    const eatZoneMm = binding === 'perfect' ? 6 : binding === 'smyth-sewn' ? 3.5 : 1.5;
+    const eatZonePx = +((insideBleedMm + eatZoneMm) * mm).toFixed(2);
+
+    const bindingLabel =
+      binding === 'perfect'
+        ? `胶装安全订口 ${grid.minInsideMm}mm`
+        : binding === 'smyth-sewn'
+          ? `锁线安全订口 ${grid.minInsideMm}mm`
+          : `骑马钉中缝安全线 ${grid.minInsideMm}mm`;
+
     return (
       <>
-        <div className="absolute inset-0 border border-red-500/45 pointer-events-none z-30" />
-        <div className="absolute border border-dashed border-red-500/65 pointer-events-none z-30" style={{ inset: `${bleedPx}px` }}>
-          <span className="absolute bottom-0.5 right-1 text-[8px] font-mono text-red-500/85 bg-white/80 px-1">
-            成品线(外{grid.bleedMm}mm出血固定)
+        {/* 纸张外轮廓（出血边） */}
+        <div
+          className="absolute inset-0 pointer-events-none z-30"
+          style={{
+            borderTop: '1px solid rgba(239,68,68,0.45)',
+            borderBottom: '1px solid rgba(239,68,68,0.45)',
+            borderLeft: isSaddle && isRight ? 'none' : '1px solid rgba(239,68,68,0.45)',
+            borderRight: isSaddle && !isRight ? 'none' : '1px solid rgba(239,68,68,0.45)',
+          }}
+        />
+
+        {/* 成品裁切线：骑马钉中缝不裁切，仅画天地与外切口三边 */}
+        <div
+          className="absolute pointer-events-none z-30"
+          style={{
+            top: `${bleedPx}px`,
+            bottom: `${bleedPx}px`,
+            left: isRight ? `${insideBleedPx}px` : `${bleedPx}px`,
+            right: isRight ? `${bleedPx}px` : `${insideBleedPx}px`,
+            borderTop: '1px dashed rgba(239,68,68,0.68)',
+            borderBottom: '1px dashed rgba(239,68,68,0.68)',
+            borderLeft: isSaddle && isRight ? 'none' : '1px dashed rgba(239,68,68,0.68)',
+            borderRight: isSaddle && !isRight ? 'none' : '1px dashed rgba(239,68,68,0.68)',
+          }}
+        >
+          <span className="absolute bottom-0.5 right-1 text-[8px] font-mono text-red-600 bg-white/85 px-1">
+            {isSaddle ? `成品线(骑马钉中缝无内侧出血)` : `成品线(四周${grid.bleedMm}mm出血)`}
           </span>
         </div>
+
+        {/* 装订吃口区（紧贴中缝，不同装订方式宽窄与工艺明显区分） */}
+        <div
+          className="absolute top-0 bottom-0 pointer-events-none z-30"
+          style={{
+            width: `${eatZonePx}px`,
+            ...(isRight ? { left: 0 } : { right: 0 }),
+            background:
+              binding === 'perfect'
+                ? 'repeating-linear-gradient(135deg, rgba(217,119,6,0.16), rgba(217,119,6,0.16) 4px, rgba(217,119,6,0.05) 4px, rgba(217,119,6,0.05) 8px)'
+                : binding === 'smyth-sewn'
+                  ? 'rgba(59,130,246,0.09)'
+                  : 'rgba(16,185,129,0.10)',
+          }}
+        >
+          {/* 骑马钉订书针 / 锁线针脚示意 */}
+          {isSaddle && isRight && (
+            <>
+              <div className="absolute left-0 top-[26%] w-1.5 h-4 bg-emerald-700/80 rounded-r-xs" />
+              <div className="absolute left-0 bottom-[26%] w-1.5 h-4 bg-emerald-700/80 rounded-r-xs" />
+            </>
+          )}
+          {binding === 'smyth-sewn' && isRight && (
+            <div className="absolute left-0 inset-y-8 border-l-2 border-dotted border-blue-600/70" />
+          )}
+        </div>
+
+        {/* 装订最低安全订口虚线 */}
+        <div
+          className="absolute top-0 bottom-0 pointer-events-none z-30"
+          style={{
+            ...(isRight ? { left: `${safeInsidePx}px` } : { right: `${safeInsidePx}px` }),
+            borderLeft: grid.insideUnsafe ? '1.5px dashed rgba(220,38,38,0.95)' : '1px dashed rgba(217,119,6,0.85)',
+          }}
+        >
+          {isRight && (
+            <span
+              className={`absolute top-1 left-1 text-[8px] font-mono px-1 whitespace-nowrap rounded-xs ${
+                grid.insideUnsafe ? 'bg-red-600 text-white' : 'bg-amber-50/95 text-amber-800 border border-amber-300/70'
+              }`}
+            >
+              {bindingLabel}
+            </span>
+          )}
+        </div>
+
+        {/* 版心大格子 */}
         <div
           className="absolute border border-sky-500/60 pointer-events-none z-30"
           style={{ top: `${boxT}px`, bottom: `${boxB}px`, left: `${boxL}px`, right: `${boxR}px` }}
         >
-          <span className="absolute bottom-0.5 left-1 text-[8px] font-mono text-sky-600 bg-white/85 px-1">版心大格子</span>
+          <span className="absolute bottom-0.5 left-1 text-[8px] font-mono text-sky-600 bg-white/85 px-1">
+            版心大格子 ({grid.typeBoxWidthMm}×{grid.typeBoxHeightMm}mm)
+          </span>
         </div>
       </>
     );
@@ -853,8 +1188,24 @@ export function BookSpreadCanvas({
                 }
 
                 if (item.type === 'section') {
+                  const secTopPx = idx === 0 ? 0 : +(18 * 0.352778 * mm).toFixed(1);
+                  const secBotPx = +(8.5 * 0.352778 * mm).toFixed(1);
                   return (
-                    <div key={item.blockId} className="flex items-baseline" style={{ marginBottom: `${(3 * mm).toFixed(1)}px` }}>
+                    <div
+                      key={item.blockId}
+                      data-bid={item.blockId}
+                      className="flex items-baseline"
+                      style={{
+                        marginTop: `${secTopPx}px`,
+                        marginBottom: `${secBotPx}px`,
+                        justifyContent:
+                          r.sectionTitle.align === 'center'
+                            ? 'center'
+                            : r.sectionTitle.align === 'right'
+                              ? 'flex-end'
+                              : 'flex-start',
+                      }}
+                    >
                       {item.number && (
                         <span
                           className={`${secNumClass} leading-none mr-2`}
@@ -1193,10 +1544,11 @@ export function BookSpreadCanvas({
 
         <div
           ref={bookContainerRef}
+          data-binding={book.style.paper.binding}
           className={
             singlePage
-              ? 'w-full max-w-[540px] book-spread rounded-[2px] overflow-hidden single-mode'
-              : 'flex-1 grid grid-cols-1 md:grid-cols-2 book-spread rounded-[2px] overflow-hidden'
+              ? 'w-full max-w-[540px] book-spread rounded-[2px] single-mode'
+              : 'flex-1 grid grid-cols-1 md:grid-cols-2 book-spread rounded-[2px]'
           }
         >
           <div

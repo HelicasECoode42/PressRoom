@@ -107,7 +107,19 @@ describe('PressRoom L3 Core Domain', () => {
     };
     const typ = generateTypstSource(project, { 'ch-1': parsed[0].blocks }, { includeBleed: true });
     expect(typ).toContain('width: 154mm');
+    expect(typ).toContain('binding: left');
+    expect(typ).toContain('Noto Serif CJK SC');
+    expect(typ).toContain('above: 18pt, below: 10pt');
+    expect(typ).toContain('not is-opener');
     expect(typ).toContain('文 / 作者甲');
     expect(typ).toContain('#scene-break()');
+
+    // 骑马钉应移除中缝内侧出血：148 + 3 = 151mm
+    const saddleProject: BookProject = {
+      ...project,
+      style: { ...project.style, paper: { ...project.style.paper, binding: 'saddle-stitch' } },
+    };
+    const saddleTyp = generateTypstSource(saddleProject, { 'ch-1': parsed[0].blocks }, { includeBleed: true });
+    expect(saddleTyp).toContain('width: 151mm');
   });
 });

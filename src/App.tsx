@@ -2,17 +2,24 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   AlertTriangle,
   BookOpen,
+  Copy,
   Download,
+  Eye,
+  EyeOff,
   FileArchive,
   FileUp,
+  GripVertical,
   HelpCircle,
   Layers,
   LayoutGrid,
+  Plus,
   Sparkles,
+  Trash2,
   Users,
+  Wand2,
 } from 'lucide-react';
 import { usePressStore } from './app/usePressStore';
-import { calculateGridMetrics, estimateSpineMm } from './core/grid/gridCalculator';
+import { BINDING_MIN_INSIDE_MM, calculateGridMetrics, estimateSpineMm } from './core/grid/gridCalculator';
 import {
   BUILTIN_FONTS,
   PAGE_MASTER_META,
@@ -30,11 +37,12 @@ import type {
   PageNumPosition,
   TextRoleId,
 } from './core/schema/types';
-import { inspectBlocksGB15834 } from './core/text/textCleaner';
+import { inspectBlocksGB15834, type CleanIssue } from './core/text/textCleaner';
 import { generateTypstSource } from './core/typst/generator';
-import { compileTypstToPdf, registerLocalFontBuffer } from './engine/typstCompiler';
+import { compileTypstToPdf, rasterizeImageWithOpacity, registerLocalFontBuffer } from './engine/typstCompiler';
+import { db } from './infra/db';
 import { exportTypstProjectZip, triggerBlobDownload } from './infra/exporters';
-import { BookSpreadCanvas, type PaginatedChapterStart } from './ui/BookSpreadCanvas';
+import { BookSpreadCanvas, type BlockLocation, type PaginatedChapterStart } from './ui/BookSpreadCanvas';
 import { BookshelfDrawer } from './ui/BookshelfDrawer';
 import { ImportModal } from './ui/ImportModal';
 import { OnboardingModal } from './ui/OnboardingModal';
@@ -98,16 +106,22 @@ export default function App() {
   const [totalSpreads, setTotalSpreads] = useState(3);
   const [totalPages, setTotalPages] = useState(6);
   const [chapterStarts, setChapterStarts] = useState<PaginatedChapterStart[]>([]);
+  const [blockLocations, setBlockLocations] = useState<Record<string, BlockLocation>>({});
   const [pageTurnSignal, setPageTurnSignal] = useState<{ dir: number; trigger: 'pointer' | 'keyboard'; seq: number }>({
     dir: 0,
     trigger: 'pointer',
     seq: 0,
   });
+  const [highlightBlockSignal, setHighlightBlockSignal] = useState<{ blockId: string; seq: number } | null>(null);
 
   const [inspTab, setInspTab] = useState<'layout' | 'chrome' | 'roles' | 'decor'>('layout');
   const [activeRole, setActiveRole] = useState<TextRoleId>('body');
+  const [activeDecorId, setActiveDecorId] = useState<string | null>(null);
+  const [dragChapterIdx, setDragChapterIdx] = useState<number | null>(null);
+  const [dropChapterIdx, setDropChapterIdx] = useState<number | null>(null);
   const [toast, setToast] = useState('');
   const [compilingPdf, setCompilingPdf] = useState(false);
+  const [compilingMsg, setCompilingMsg] = useState('');
   const [decorUploadUrls, setDecorUploadUrls] = useState<Record<string, string>>({});
 
   // 共用滑动胶囊 Refs
@@ -129,6 +143,20 @@ export default function App() {
 
   useEffect(() => {
     void store.hydrate();
+    // 从 IndexedDB 恢复已导入的装饰图片素材
+    void db.assets
+      .where('kind')
+      .equals('image')
+      .toArray()
+      .then((rows) => {
+        if (rows.length === 0) return;
+        const map: Record<string, string> = {};
+        for (const row of rows) {
+          map[row.id] = URL.createObjectURL(row.blob);
+        }
+        setDecorUploadUrls((prev) => ({ ...map, ...prev }));
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -140,15 +168,41 @@ export default function App() {
     [books, activeBookId],
   );
   const activeChapter = activeBook.chapters[activeChapterId] ?? activeBook.chapters[activeBook.chapterOrder[0]];
-  const allBlocksFlat = useMemo(
-    () => activeBook.chapterOrder.flatMap((id) => blocksMap[id] ?? []),
-    [activeBook.chapterOrder, blocksMap],
-  );
+
+  // 分章计算国标检查问题，附带章节名、物理页码与对页索引，支持点击一键回跳定位
+  const locatedIssues = useMemo(() => {
+    const out: Array<
+      CleanIssue & {
+        chapterId: string;
+        chapterTitle: string;
+        pageNumber?: number;
+        spreadIndex?: number;
+        excerpt: string;
+      }
+    > = [];
+    for (const chId of activeBook.chapterOrder) {
+      const ch = activeBook.chapters[chId];
+      const blocks = blocksMap[chId] ?? [];
+      const found = inspectBlocksGB15834(blocks);
+      for (const iss of found) {
+        const loc = blockLocations[iss.blockId];
+        out.push({
+          ...iss,
+          chapterId: chId,
+          chapterTitle: ch?.title ?? '未命名章节',
+          pageNumber: loc?.pageNumber,
+          spreadIndex: loc?.spreadIndex,
+          excerpt: iss.before.length > 36 ? `${iss.before.slice(0, 36)}…` : iss.before,
+        });
+      }
+    }
+    return out;
+  }, [activeBook.chapterOrder, activeBook.chapters, blocksMap, blockLocations]);
 
   const grid = useMemo(() => calculateGridMetrics(activeBook.style), [activeBook.style]);
-  const issues = useMemo(() => inspectBlocksGB15834(allBlocksFlat), [allBlocksFlat]);
   const allFonts = useMemo(() => [...BUILTIN_FONTS, ...customFonts], [customFonts]);
-  const activeDecor = activeBook.decorLayers[0];
+  const activeDecor =
+    activeBook.decorLayers.find((l) => l.id === activeDecorId) ?? activeBook.decorLayers[0] ?? null;
   const activeRoleToken = activeBook.style.roles[activeRole];
   const estSpine = estimateSpineMm(totalPages, activeBook.style.paper.paperType, activeBook.style.paper.paperWeightGsm);
 
@@ -227,10 +281,16 @@ export default function App() {
   }, [goSpread, leftDrawer, spread]);
 
   const handlePaginationComputed = useCallback(
-    (info: { totalPhysicalPages: number; totalSpreads: number; chapterStarts: PaginatedChapterStart[] }) => {
+    (info: {
+      totalPhysicalPages: number;
+      totalSpreads: number;
+      chapterStarts: PaginatedChapterStart[];
+      blockLocations: Record<string, BlockLocation>;
+    }) => {
       setTotalPages(info.totalPhysicalPages);
       setTotalSpreads(info.totalSpreads);
       setChapterStarts(info.chapterStarts);
+      setBlockLocations(info.blockLocations);
       setSpread((cur) => Math.min(cur, Math.max(0, info.totalSpreads - 1)));
     },
     [],
@@ -272,42 +332,93 @@ export default function App() {
     notify(`已挂载本地字体：${fontName}`);
   };
 
-  const handleUploadDecorImage = (file?: File) => {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const dataUrl = String(e.target?.result ?? '');
-      const assetId = `img-${Date.now()}`;
-      setDecorUploadUrls((prev) => ({ ...prev, [assetId]: dataUrl }));
-      if (activeDecor) {
-        store.updateDecorLayer(activeDecor.id, {
-          name: file.name,
-          assetId,
-          visible: true,
-          opacity: 0.72,
-          sizeMm: 28,
-        });
-      } else {
-        store.addDecorLayer({
-          id: `decor-${Date.now()}`,
-          name: file.name,
-          assetId,
-          visible: true,
-          locked: false,
-          zLayer: 'overlay',
-          zIndex: 1,
-          xPct: 68,
-          yPct: 12,
-          sizeMm: 28,
-          rotationDeg: 0,
-          opacity: 0.72,
-          scope: { masterClasses: ['chapter-opener'] },
-        });
+  // 支持一次批量导入多张装饰图片（持久存入 IndexedDB，不覆盖已有图层）
+  const handleUploadDecorImages = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    let lastCreatedId: string | null = null;
+    const baseCount = activeBook.decorLayers.length;
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const now = Date.now() + i;
+      const assetId = `img-${now}-${Math.random().toString(36).slice(2, 5)}`;
+      const layerId = `decor-${now}-${Math.random().toString(36).slice(2, 5)}`;
+      const objectUrl = URL.createObjectURL(file);
+
+      await db.assets.put({
+        id: assetId,
+        name: file.name,
+        mimeType: file.type || 'image/png',
+        kind: 'image',
+        blob: file,
+        createdAt: now,
+      });
+
+      setDecorUploadUrls((prev) => ({ ...prev, [assetId]: objectUrl }));
+      store.addDecorLayer({
+        id: layerId,
+        name: file.name.replace(/\.[^.]+$/, ''),
+        assetId,
+        visible: true,
+        locked: false,
+        zLayer: 'overlay',
+        zIndex: baseCount + i + 1,
+        xPct: Math.min(72, 18 + ((baseCount + i) % 5) * 12),
+        yPct: Math.min(74, 14 + ((baseCount + i) % 4) * 14),
+        sizeMm: 30,
+        rotationDeg: 0,
+        opacity: 0.78,
+        scope: { masterClasses: ['chapter-opener', 'body-odd'] },
+      });
+      lastCreatedId = layerId;
+    }
+
+    if (lastCreatedId) setActiveDecorId(lastCreatedId);
+    store.setMode('decor');
+    setInspTab('decor');
+    notify(`已新增 ${files.length} 张装饰图，可直接在书页拖拽移动或拉右下角缩放`);
+  };
+
+  // 点击检查条目：跳转至对应页、切到改文字模式并闪烁定位该段
+  const handleJumpToIssue = (iss: (typeof locatedIssues)[number]) => {
+    store.setActiveChapter(iss.chapterId);
+    store.setMode('text');
+    if (typeof iss.spreadIndex === 'number') {
+      goSpread(iss.spreadIndex, 'pointer');
+    }
+    setHighlightBlockSignal((prev) => ({ blockId: iss.blockId, seq: (prev?.seq ?? 0) + 1 }));
+    notify(`已定位至「${iss.chapterTitle}」${iss.pageNumber ? `第 ${iss.pageNumber} 页` : ''}`);
+  };
+
+  // 单条检查问题一键修复
+  const handleQuickFixIssue = (iss: (typeof locatedIssues)[number]) => {
+    if (iss.after === iss.before) return;
+    const chBlocks = [...(blocksMap[iss.chapterId] ?? [])];
+    const idx = chBlocks.findIndex((b) => b.id === iss.blockId);
+    if (idx < 0) return;
+    chBlocks[idx] = { ...chBlocks[idx], raw: iss.after };
+    store.setChapterBlocks(iss.chapterId, chBlocks);
+    notify(`已修复 ${iss.ruleCode}`);
+  };
+
+  // 切换装订方式：同步推荐安全订口并自动亮起出血与装订安全线
+  const handleChangeBinding = (nextBinding: BindingType) => {
+    const prevMin = BINDING_MIN_INSIDE_MM[activeBook.style.paper.binding];
+    const nextMin = BINDING_MIN_INSIDE_MM[nextBinding];
+    store.updateStyle((s) => {
+      s.paper.binding = nextBinding;
+      if (s.margins.insideMm < nextMin || s.margins.insideMm === prevMin) {
+        s.margins.insideMm = nextMin;
       }
-      store.setMode('decor');
-      notify(`已导入装饰图：${file.name}，可直接在书页拖动`);
-    };
-    reader.readAsDataURL(file);
+    });
+    if (!showGuides) store.toggleGuides();
+    const desc =
+      nextBinding === 'saddle-stitch'
+        ? `骑马钉：中缝无内侧出血，订口安全线更新为 ${nextMin}mm`
+        : nextBinding === 'smyth-sewn'
+          ? `锁线装：平摊浅吃口，订口安全线更新为 ${nextMin}mm`
+          : `胶装：中缝含铣背吃口，订口安全线更新为 ${nextMin}mm`;
+    notify(desc);
   };
 
   const handleCleanAllWhitespace = () => {
@@ -328,19 +439,57 @@ export default function App() {
     notify(cleaned > 0 ? `已清理全书 ${cleaned} 处多余空格与空行并自动重排` : '全书已干净，无多余空格或空行');
   };
 
+  const buildDecorExportAssets = async () => {
+    const shadowFiles: Record<string, Uint8Array> = {};
+    const decorFileMap: Record<string, string> = {};
+    const zipBlobs: Record<string, { ext: string; bytes: Uint8Array }> = {};
+
+    for (const layer of activeBook.decorLayers) {
+      if (!layer.visible) continue;
+      const url = decorUploadUrls[layer.assetId];
+      if (!url) continue;
+      const pngBytes = await rasterizeImageWithOpacity(url, layer.opacity);
+      if (pngBytes) {
+        const relPath = `decor/${layer.id}.png`;
+        shadowFiles[`/${relPath}`] = pngBytes;
+        decorFileMap[layer.id] = relPath;
+        zipBlobs[layer.id] = { ext: 'png', bytes: pngBytes };
+      }
+    }
+    return { shadowFiles, decorFileMap, zipBlobs };
+  };
+
+  const handleExportTypZip = async () => {
+    const { zipBlobs } = await buildDecorExportAssets();
+    await exportTypstProjectZip(activeBook, blocksMap, true, zipBlobs);
+    notify('已导出含装饰图的 .typ 源码工程包');
+  };
+
   const handleExportPdf = async () => {
     setCompilingPdf(true);
+    setCompilingMsg('准备装饰资源…');
     try {
-      const typSource = generateTypstSource(activeBook, blocksMap, { includeBleed: true });
-      const pdfBytes = await compileTypstToPdf(typSource);
+      const { shadowFiles, decorFileMap } = await buildDecorExportAssets();
+      const customFontNames: Record<string, string> = {};
+      for (const f of customFonts) customFontNames[f.id] = f.typstFamily;
+      const typSource = generateTypstSource(activeBook, blocksMap, {
+        includeBleed: true,
+        customFontNames,
+        decorFileMap,
+      });
+      const pdfBytes = await compileTypstToPdf(typSource, {
+        shadowFiles,
+        onProgress: (m) => setCompilingMsg(m),
+      });
       const copy = new Uint8Array(pdfBytes.byteLength);
       copy.set(pdfBytes);
       triggerBlobDownload(new Blob([copy], { type: 'application/pdf' }), `${activeBook.meta.title || 'book'}-print.pdf`);
-      notify('已由浏览器本地 Typst WASM 导出送印 PDF');
+      notify('已导出含中文字体与装饰图层的送印 PDF');
     } catch (err) {
       notify(`PDF 编译失败（可先点 .typ 导出源码包）：${err instanceof Error ? err.message : ''}`);
     } finally {
       setCompilingPdf(false);
+      setCompilingMsg('');
     }
   };
 
@@ -355,8 +504,13 @@ export default function App() {
     });
   };
 
-  const hasRedAudit = grid.insideUnsafe || (activeDecor ? activeDecor.visible && (activeDecor.xPct < 5 || activeDecor.xPct > 84 || activeDecor.yPct < 5 || activeDecor.yPct > 86) : false);
-  const hasYellowAudit = issues.length > 0 || grid.outsideUnsafe || grid.lineDenseWarning;
+  const hasRedAudit =
+    grid.insideUnsafe ||
+    activeBook.decorLayers.some(
+      (l) => l.visible && (l.xPct < 5 || l.xPct > 84 || l.yPct < 5 || l.yPct > 86),
+    ) ||
+    locatedIssues.some((i) => i.severity === 'error');
+  const hasYellowAudit = locatedIssues.length > 0 || grid.outsideUnsafe || grid.lineDenseWarning;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f4f3ef] text-[#1c1b19]">
@@ -469,7 +623,7 @@ export default function App() {
           </button>
 
           <button
-            onClick={() => void exportTypstProjectZip(activeBook, blocksMap, true).then(() => notify('已导出 .typ 源码包'))}
+            onClick={() => void handleExportTypZip()}
             className="px-2 py-1 rounded-md border border-stone-200 hover:bg-stone-100 flex items-center gap-1"
           >
             <FileArchive className="w-3.5 h-3.5" />
@@ -479,10 +633,11 @@ export default function App() {
           <button
             onClick={() => void handleExportPdf()}
             disabled={compilingPdf}
+            title={compilingMsg || '在浏览器本地编译送印 PDF'}
             className="px-3 py-1 rounded-md bg-stone-900 text-white hover:bg-stone-800 disabled:opacity-50 font-medium flex items-center gap-1"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>{compilingPdf ? '编译中' : '导出 PDF'}</span>
+            <span>{compilingPdf ? (compilingMsg || '编译中…') : '导出 PDF'}</span>
           </button>
         </div>
       </header>
@@ -520,7 +675,9 @@ export default function App() {
             </div>
 
             {leftDrawer === 'outline' ? (
-              <div className="space-y-1.5 text-xs overflow-y-auto">
+              <div className="space-y-1.5 text-xs overflow-y-auto flex-1">
+                <div className="text-[11px] text-stone-400 px-1">按住左侧手柄可拖动章节顺序，支持随时删除或新建</div>
+
                 <button
                   onClick={() => goSpread(0, 'pointer')}
                   className={`w-full text-left px-2.5 py-2 rounded-md flex items-center justify-between transition ${
@@ -534,40 +691,109 @@ export default function App() {
                   <span className="font-mono text-[11px] text-stone-400">p.1–2</span>
                 </button>
 
-                {chapterStarts.map((c) => {
-                  const ch = activeBook.chapters[c.chapterId];
-                  const targetSpread = Math.floor((c.pageNumber - 3) / 2) + 1;
-                  const linked = ch ? getChapterLinkedMasterClasses(ch, activeBook.decorLayers) : [];
+                {activeBook.chapterOrder.map((chId, chIdx) => {
+                  const ch = activeBook.chapters[chId];
+                  if (!ch) return null;
+                  const startInfo = chapterStarts.find((s) => s.chapterId === chId);
+                  const pageNum = startInfo?.pageNumber ?? 3;
+                  const frontOffset = activeBook.style.toc.enabled ? (activeBook.style.toc.versoBlank ? 3 : 2) : 1;
+                  const targetSpread =
+                    (activeBook.style.toc.enabled ? 1 : 0) + Math.max(0, Math.floor((pageNum - frontOffset) / 2));
+                  const linked = getChapterLinkedMasterClasses(ch, activeBook.decorLayers);
+                  const isDropTarget = dropChapterIdx === chIdx && dragChapterIdx !== null && dragChapterIdx !== chIdx;
+
                   return (
-                    <button
-                      key={c.chapterId}
-                      onClick={() => {
-                        store.setActiveChapter(c.chapterId);
-                        goSpread(targetSpread, 'pointer');
+                    <div
+                      key={chId}
+                      draggable
+                      onDragStart={() => setDragChapterIdx(chIdx)}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        if (dropChapterIdx !== chIdx) setDropChapterIdx(chIdx);
                       }}
-                      className={`w-full text-left px-2.5 py-2 rounded-md flex items-center justify-between gap-2 transition ${
-                        spread === targetSpread ? 'bg-stone-100 font-medium' : 'hover:bg-stone-50 text-stone-600'
+                      onDragLeave={() => {
+                        if (dropChapterIdx === chIdx) setDropChapterIdx(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        if (dragChapterIdx !== null && dragChapterIdx !== chIdx) {
+                          store.reorderChapters(dragChapterIdx, chIdx);
+                          notify('已调整章节顺序并自动重排页码');
+                        }
+                        setDragChapterIdx(null);
+                        setDropChapterIdx(null);
+                      }}
+                      onDragEnd={() => {
+                        setDragChapterIdx(null);
+                        setDropChapterIdx(null);
+                      }}
+                      className={`group rounded-md flex items-center gap-1 pr-1.5 transition border ${
+                        isDropTarget
+                          ? 'border-stone-900 bg-stone-100'
+                          : spread === targetSpread
+                            ? 'border-transparent bg-stone-100 font-medium'
+                            : 'border-transparent hover:bg-stone-50 text-stone-600'
                       }`}
                     >
-                      <div className="min-w-0">
-                        <div className="truncate">{c.title}</div>
-                        {activeBook.isAnthology && c.author && (
-                          <div className="text-[10px] text-stone-400">文 / {c.author}</div>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {linked.map((mc) => (
-                          <span
-                            key={mc}
-                            title={`已启用装饰：${PAGE_MASTER_META[mc].label}`}
-                            className={`w-2 h-2 rounded-full ${PAGE_MASTER_META[mc].dotClass}`}
-                          />
-                        ))}
-                        <span className="font-mono text-[11px] text-stone-400">p.{c.pageNumber}</span>
-                      </div>
-                    </button>
+                      <span
+                        title="按住拖动排序"
+                        className="pl-1.5 py-2 text-stone-300 group-hover:text-stone-500 cursor-grab active:cursor-grabbing shrink-0"
+                      >
+                        <GripVertical className="w-3.5 h-3.5" />
+                      </span>
+                      <button
+                        onClick={() => {
+                          store.setActiveChapter(chId);
+                          goSpread(targetSpread, 'pointer');
+                        }}
+                        className="flex-1 min-w-0 text-left py-2 flex items-center justify-between gap-1.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate">
+                            {ch.number ? <span className="text-stone-400 mr-1 text-[10px]">{ch.number}</span> : null}
+                            {ch.title}
+                          </div>
+                          {activeBook.isAnthology && ch.author && (
+                            <div className="text-[10px] text-stone-400">文 / {ch.author}</div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {linked.map((mc) => (
+                            <span
+                              key={mc}
+                              title={`已启用装饰：${PAGE_MASTER_META[mc].label}`}
+                              className={`w-2 h-2 rounded-full ${PAGE_MASTER_META[mc].dotClass}`}
+                            />
+                          ))}
+                          <span className="font-mono text-[11px] text-stone-400">p.{pageNum}</span>
+                        </div>
+                      </button>
+                      {activeBook.chapterOrder.length > 1 && (
+                        <button
+                          onClick={() => {
+                            void store.deleteChapter(chId).then(() => notify(`已删除章节「${ch.title}」`));
+                          }}
+                          title="删除此章节"
+                          className="p-1 rounded text-stone-300 hover:text-red-600 hover:bg-red-50 opacity-0 group-hover:opacity-100 transition shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
+
+                <button
+                  onClick={() => {
+                    void store.addChapter().then((newId) => {
+                      if (newId) notify('已新建章节，切至「改文字」即可撰写');
+                    });
+                  }}
+                  className="w-full mt-2 py-1.5 rounded-md border border-dashed border-stone-300 text-stone-600 hover:bg-stone-50 hover:text-stone-900 flex items-center justify-center gap-1 transition"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>新建章节</span>
+                </button>
 
                 {activeBook.isAnthology && activeChapter && (
                   <div className="mt-3 p-2.5 rounded-lg bg-violet-50 border border-violet-200 space-y-1.5">
@@ -582,28 +808,78 @@ export default function App() {
                 )}
               </div>
             ) : (
-              <div className="space-y-2 text-xs overflow-y-auto">
+              <div className="space-y-2 text-xs overflow-y-auto flex-1">
                 {grid.insideUnsafe && (
-                  <div className="p-2.5 rounded-lg border border-red-200 bg-red-50 text-red-800">
+                  <button
+                    onClick={() => {
+                      setInspTab('layout');
+                      if (!showGuides) store.toggleGuides();
+                    }}
+                    className="w-full text-left p-2.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100/70 text-red-800 transition"
+                  >
                     <div className="font-medium">🔴 订口偏窄易吃字</div>
                     <div className="mt-0.5 text-red-700/80">
-                      当前订口 {activeBook.style.margins.insideMm}mm，所选装订建议 ≥ {grid.minInsideMm}mm。
+                      当前订口 {activeBook.style.margins.insideMm}mm，所选装订建议 ≥ {grid.minInsideMm}mm（点此查看安全线）。
                     </div>
-                  </div>
+                  </button>
                 )}
-                {hasRedAudit && !grid.insideUnsafe && (
-                  <div className="p-2.5 rounded-lg border border-red-200 bg-red-50 text-red-800">
+                {hasRedAudit && !grid.insideUnsafe && !locatedIssues.some((i) => i.severity === 'error') && (
+                  <button
+                    onClick={() => {
+                      store.setMode('decor');
+                      setInspTab('decor');
+                    }}
+                    className="w-full text-left p-2.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100/70 text-red-800 transition"
+                  >
                     <div className="font-medium">🔴 装饰图贴近裁切边</div>
-                    <div className="mt-0.5 text-red-700/80">装饰物闯入成品安全区，印刷易露白或被切。</div>
+                    <div className="mt-0.5 text-red-700/80">装饰物闯入成品安全区，点击切至调装饰模式微调。</div>
+                  </button>
+                )}
+                {locatedIssues.length > 0 && (
+                  <div className="text-[11px] text-stone-400 px-0.5">
+                    共检出 {locatedIssues.length} 处国标/空白提示，点击条目可直达对应页并高亮段落：
                   </div>
                 )}
-                {issues.slice(0, 6).map((iss) => (
-                  <div key={iss.id} className="p-2.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-900">
-                    <div className="font-medium">{iss.severity === 'error' ? '🔴' : '🟡'} {iss.ruleCode}</div>
-                    <div className="mt-0.5 text-amber-800/85">{iss.message}</div>
+                {locatedIssues.map((iss) => (
+                  <div
+                    key={`${iss.chapterId}-${iss.id}`}
+                    className={`p-2.5 rounded-lg border transition ${
+                      iss.severity === 'error'
+                        ? 'border-red-200 bg-red-50/80 text-red-900'
+                        : 'border-amber-200 bg-amber-50/80 text-amber-900'
+                    }`}
+                  >
+                    <button
+                      onClick={() => handleJumpToIssue(iss)}
+                      className="w-full text-left group"
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="font-medium">
+                          {iss.severity === 'error' ? '🔴' : '🟡'} {iss.ruleCode}
+                        </span>
+                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/80 text-stone-600 group-hover:bg-stone-900 group-hover:text-white transition">
+                          {iss.pageNumber ? `定位 p.${iss.pageNumber}` : '点击定位'}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] opacity-85">{iss.message}</div>
+                      <div className="mt-1.5 px-2 py-1 rounded bg-white/75 text-[11px] text-stone-700 truncate font-serif-sc">
+                        「{iss.chapterTitle}」{iss.excerpt}
+                      </div>
+                    </button>
+                    {iss.after !== iss.before && (
+                      <div className="mt-1.5 flex justify-end">
+                        <button
+                          onClick={() => handleQuickFixIssue(iss)}
+                          className="px-2 py-0.5 rounded bg-white border border-amber-300/80 hover:bg-stone-900 hover:text-white hover:border-stone-900 text-[11px] flex items-center gap-1 transition"
+                        >
+                          <Wand2 className="w-3 h-3" />
+                          <span>一键修复</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
-                {!hasRedAudit && issues.length === 0 && (
+                {!hasRedAudit && locatedIssues.length === 0 && (
                   <div className="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900">
                     <div className="font-medium">🟢 版心、出血与国标标点全部合规</div>
                     <div className="mt-0.5 text-emerald-800/80">共 {totalPages} 页 · 参考书脊约 {estSpine.toFixed(1)}mm</div>
@@ -653,6 +929,8 @@ export default function App() {
             singlePage={singlePage}
             spread={spread}
             pageTurnSignal={pageTurnSignal}
+            highlightBlockSignal={highlightBlockSignal}
+            activeDecorId={activeDecor?.id ?? null}
             decorUploadUrls={decorUploadUrls}
             onSpreadChange={goSpread}
             onPaginationComputed={handlePaginationComputed}
@@ -663,7 +941,12 @@ export default function App() {
                 else s.typography.paragraphGapPt = val;
               })
             }
+            onSelectDecor={(layerId) => {
+              setActiveDecorId(layerId);
+              setInspTab('decor');
+            }}
             onUpdateDecorPos={(layerId, xPct, yPct) => store.updateDecorLayer(layerId, { xPct, yPct })}
+            onUpdateDecorSize={(layerId, sizeMm) => store.updateDecorLayer(layerId, { sizeMm })}
             onToast={notify}
           />
         </main>
@@ -697,16 +980,12 @@ export default function App() {
                   <span className="text-stone-500">装订方式</span>
                   <select
                     value={activeBook.style.paper.binding}
-                    onChange={(e) =>
-                      store.updateStyle((s) => {
-                        s.paper.binding = e.target.value as BindingType;
-                      })
-                    }
+                    onChange={(e) => handleChangeBinding(e.target.value as BindingType)}
                     className="px-2 py-1 rounded border border-stone-200 bg-stone-50"
                   >
-                    <option value="perfect">胶装 (订口≥23mm)</option>
-                    <option value="smyth-sewn">锁线 (订口≥22mm)</option>
-                    <option value="saddle-stitch">骑马钉 (订口≥19mm)</option>
+                    <option value="perfect">胶装 (订口≥23mm · 铣背吃口)</option>
+                    <option value="smyth-sewn">锁线 (订口≥22mm · 平摊)</option>
+                    <option value="saddle-stitch">骑马钉 (订口≥19mm · 无内侧出血)</option>
                   </select>
                 </div>
 
@@ -991,10 +1270,106 @@ export default function App() {
             {inspTab === 'decor' && (
               <div className="space-y-3.5">
                 <label className="block p-3 rounded-lg border border-dashed border-stone-300 bg-stone-50 text-center cursor-pointer hover:bg-stone-100 transition">
-                  <div className="font-medium text-stone-800">导入本地 PNG / JPG / SVG 装饰图</div>
-                  <div className="text-[11px] text-stone-500 mt-0.5">导入后切「调装饰」模式即可 60fps 零遮挡拖动</div>
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => handleUploadDecorImage(e.target.files?.[0])} />
+                  <div className="font-medium text-stone-800">+ 批量导入多张 PNG / JPG / SVG 装饰图</div>
+                  <div className="text-[11px] text-stone-500 mt-0.5">支持一次多选；画布内直接拖动位置、拉右下角缩放尺寸</div>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleUploadDecorImages(e.target.files);
+                      e.currentTarget.value = '';
+                    }}
+                  />
                 </label>
+
+                {/* 多图层管理列表 */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-stone-500">
+                    <span>已添加装饰图层 ({activeBook.decorLayers.length})</span>
+                    <button
+                      onClick={() => {
+                        const id = `decor-vec-${Date.now()}`;
+                        store.addDecorLayer({
+                          id,
+                          name: `星标水印 ${activeBook.decorLayers.length + 1}`,
+                          assetId: activeBook.style.templateId === 'route-modern' ? 'builtin:route-badge' : 'builtin:botanical',
+                          visible: true,
+                          locked: false,
+                          zLayer: 'underlay',
+                          zIndex: activeBook.decorLayers.length + 1,
+                          xPct: 68,
+                          yPct: 16,
+                          sizeMm: 26,
+                          rotationDeg: 0,
+                          opacity: 0.22,
+                          scope: { masterClasses: ['chapter-opener'] },
+                        });
+                        setActiveDecorId(id);
+                        store.setMode('decor');
+                      }}
+                      className="text-stone-700 hover:text-stone-900 underline"
+                    >
+                      + 内置矢量
+                    </button>
+                  </div>
+
+                  <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
+                    {activeBook.decorLayers.map((layer) => {
+                      const isSel = activeDecor?.id === layer.id;
+                      const thumbUrl = decorUploadUrls[layer.assetId];
+                      return (
+                        <div
+                          key={layer.id}
+                          onClick={() => setActiveDecorId(layer.id)}
+                          className={`px-2 py-1.5 rounded-md border flex items-center justify-between gap-1.5 cursor-pointer transition ${
+                            isSel ? 'border-stone-900 bg-stone-50 font-medium' : 'border-stone-200 hover:border-stone-400'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {thumbUrl ? (
+                              <img src={thumbUrl} alt="" className="w-5 h-5 rounded object-cover border border-stone-200 shrink-0" />
+                            ) : (
+                              <Layers className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                            )}
+                            <span className="truncate text-[11px]">{layer.name}</span>
+                          </div>
+                          <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              onClick={() => store.updateDecorLayer(layer.id, { visible: !layer.visible })}
+                              title={layer.visible ? '隐藏图层' : '显示图层'}
+                              className="p-1 rounded hover:bg-stone-200/70 text-stone-500"
+                            >
+                              {layer.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3 opacity-50" />}
+                            </button>
+                            <button
+                              onClick={() => {
+                                const dupId = store.duplicateDecorLayer(layer.id);
+                                if (dupId) setActiveDecorId(dupId);
+                              }}
+                              title="复制图层"
+                              className="p-1 rounded hover:bg-stone-200/70 text-stone-500"
+                            >
+                              <Copy className="w-3 h-3" />
+                            </button>
+                            <button
+                              onClick={() => {
+                                store.deleteDecorLayer(layer.id);
+                                if (activeDecor?.id === layer.id) setActiveDecorId(null);
+                                notify(`已删除装饰「${layer.name}」`);
+                              }}
+                              title="删除图层"
+                              className="p-1 rounded hover:bg-red-50 text-stone-400 hover:text-red-600"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
 
                 {activeDecor && (
                   <div className="p-3 rounded-lg border border-stone-200 space-y-3">
@@ -1012,13 +1387,13 @@ export default function App() {
                     </div>
 
                     <div>
-                      <div className="flex justify-between mb-1"><span className="text-stone-500">尺寸大小</span><span className="font-mono">{activeDecor.sizeMm} mm</span></div>
-                      <input type="range" min={8} max={75} value={activeDecor.sizeMm} onChange={(e) => store.updateDecorLayer(activeDecor.id, { sizeMm: Number(e.target.value) })} className="w-full studio-range" />
+                      <div className="flex justify-between mb-1"><span className="text-stone-500">尺寸大小（也可在画布直接拖角点）</span><span className="font-mono">{activeDecor.sizeMm} mm</span></div>
+                      <input type="range" min={8} max={120} value={activeDecor.sizeMm} onChange={(e) => store.updateDecorLayer(activeDecor.id, { sizeMm: Number(e.target.value) })} className="w-full studio-range" />
                     </div>
 
                     <div>
                       <div className="flex justify-between mb-1"><span className="text-stone-500">旋转角度</span><span className="font-mono">{activeDecor.rotationDeg}°</span></div>
-                      <input type="range" min={-45} max={45} value={activeDecor.rotationDeg} onChange={(e) => store.updateDecorLayer(activeDecor.id, { rotationDeg: Number(e.target.value) })} className="w-full studio-range" />
+                      <input type="range" min={-180} max={180} value={activeDecor.rotationDeg} onChange={(e) => store.updateDecorLayer(activeDecor.id, { rotationDeg: Number(e.target.value) })} className="w-full studio-range" />
                     </div>
 
                     <div className="flex items-center justify-between">

@@ -13,14 +13,23 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-/** 导出完整 .typ 源码工程包（ZIP），附带说明方便本地 Typst CLI 继续二次魔改 */
+/** 导出完整 .typ 源码工程包（ZIP），连同装饰图一并打包方便本地 Typst CLI 继续二次魔改 */
 export async function exportTypstProjectZip(
   project: BookProject,
   chapterBlocksMap: Record<string, ContentBlock[]>,
   includeBleed: boolean,
+  decorBlobs?: Record<string, { ext: string; bytes: Uint8Array }>,
 ): Promise<void> {
   const zip = new JSZip();
-  const mainTyp = generateTypstSource(project, chapterBlocksMap, { includeBleed });
+  const decorFileMap: Record<string, string> = {};
+  if (decorBlobs) {
+    for (const [layerId, info] of Object.entries(decorBlobs)) {
+      const relPath = `decor/${layerId}.${info.ext}`;
+      decorFileMap[layerId] = relPath;
+      zip.file(relPath, info.bytes);
+    }
+  }
+  const mainTyp = generateTypstSource(project, chapterBlocksMap, { includeBleed, decorFileMap });
   zip.file('main.typ', mainTyp);
   zip.file(
     'README-PRINT.txt',

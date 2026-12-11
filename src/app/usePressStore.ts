@@ -24,6 +24,20 @@ import type {
 import { db } from '../infra/db';
 import type { ImportedChapterPayload } from '../infra/parsers';
 
+const CN_DIGITS = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+function formatChineseChapterNum(n: number): string {
+  if (n <= 0) return '';
+  if (n < 10) return `第${CN_DIGITS[n]}章`;
+  if (n === 10) return '第十章';
+  if (n < 20) return `第十${CN_DIGITS[n - 10]}章`;
+  if (n < 100) {
+    const tens = Math.floor(n / 10);
+    const ones = n % 10;
+    return `第${CN_DIGITS[tens]}十${ones ? CN_DIGITS[ones] : ''}章`;
+  }
+  return `第${n}章`;
+}
+
 function createSampleBook(): {
   project: BookProject;
   blocksMap: Record<string, ContentBlock[]>;
@@ -112,6 +126,9 @@ interface PressState {
   toggleAnthology: (enabled: boolean) => void;
   updateBookMeta: (patch: Partial<BookProject['meta']>) => void;
   updateChapterMeta: (chapterId: string, patch: Partial<ChapterMeta>) => void;
+  addChapter: () => Promise<string | null>;
+  deleteChapter: (chapterId: string) => Promise<void>;
+  reorderChapters: (fromIndex: number, toIndex: number) => void;
   setChapterBlocks: (chapterId: string, blocks: ContentBlock[]) => void;
   importChapters: (imported: ImportedChapterPayload[], replaceExisting: boolean) => Promise<void>;
 
@@ -119,6 +136,8 @@ interface PressState {
   updateRole: (roleId: TextRoleId, patch: Partial<TextRoleToken>) => void;
   updateDecorLayer: (layerId: string, patch: Partial<DecorationLayer>) => void;
   addDecorLayer: (layer: DecorationLayer) => void;
+  deleteDecorLayer: (layerId: string) => void;
+  duplicateDecorLayer: (layerId: string) => string | null;
 
   // 模板库：保存 / 收藏 / 导入 / 局部套用
   saveCurrentAsTemplate: (name: string, tags: string[]) => Promise<void>;
@@ -323,6 +342,97 @@ export const usePressStore = create<PressState>()(
         persistActiveBook();
       },
 
+      addChapter: async () => {
+        const s = get();
+        const book = s.books.find((b) => b.id === s.activeBookId);
+        if (!book) return null;
+        const now = Date.now();
+        const chId = `ch-${now}`;
+        const nextNum = formatChineseChapterNum(book.chapterOrder.length + 1);
+        const initBlocks: ContentBlock[] = [
+          { id: `blk-${now}`, type: 'paragraph', raw: '在此输入新章节正文，切至「改文字」即可直接编辑。' },
+        ];
+        await db.chapterBlocks.put({
+          key: `${book.id}::${chId}`,
+          projectId: book.id,
+          chapterId: chId,
+          blocks: initBlocks,
+          updatedAt: now,
+        });
+        set((d) => {
+          const b = d.books.find((x) => x.id === d.activeBookId);
+          if (b) {
+            b.chapterOrder.push(chId);
+            b.chapters[chId] = {
+              id: chId,
+              kind: 'chapter',
+              number: nextNum,
+              title: '未命名新章',
+              author: b.isAnthology ? b.meta.author : undefined,
+              tags: [],
+              wordCount: 24,
+            };
+            b.updatedAt = now;
+          }
+          d.blocksMap[chId] = initBlocks;
+          d.activeChapterId = chId;
+        });
+        persistActiveBook();
+        return chId;
+      },
+
+      deleteChapter: async (chapterId) => {
+        const s = get();
+        const book = s.books.find((b) => b.id === s.activeBookId);
+        if (!book || book.chapterOrder.length <= 1) return;
+        await db.chapterBlocks.delete(`${book.id}::${chapterId}`);
+        set((d) => {
+          const b = d.books.find((x) => x.id === d.activeBookId);
+          if (!b) return;
+          b.chapterOrder = b.chapterOrder.filter((id) => id !== chapterId);
+          delete b.chapters[chapterId];
+          delete d.blocksMap[chapterId];
+          // 同步刷新常规「第X章」序号
+          b.chapterOrder.forEach((id, idx) => {
+            const c = b.chapters[id];
+            if (c && c.number && /^第[〇一二三四五六七八九十0-9]+章$/.test(c.number)) {
+              c.number = formatChineseChapterNum(idx + 1);
+            }
+          });
+          if (d.activeChapterId === chapterId) {
+            d.activeChapterId = b.chapterOrder[0] ?? '';
+          }
+          b.updatedAt = Date.now();
+        });
+        persistActiveBook();
+      },
+
+      reorderChapters: (fromIndex, toIndex) => {
+        set((d) => {
+          const b = d.books.find((x) => x.id === d.activeBookId);
+          if (!b) return;
+          if (
+            fromIndex < 0 ||
+            toIndex < 0 ||
+            fromIndex >= b.chapterOrder.length ||
+            toIndex >= b.chapterOrder.length ||
+            fromIndex === toIndex
+          ) {
+            return;
+          }
+          const [moved] = b.chapterOrder.splice(fromIndex, 1);
+          b.chapterOrder.splice(toIndex, 0, moved);
+          b.chapterOrder.forEach((id, idx) => {
+            const c = b.chapters[id];
+            if (c && c.number && /^第[〇一二三四五六七八九十0-9]+章$/.test(c.number)) {
+              c.number = formatChineseChapterNum(idx + 1);
+            }
+          });
+          b.updatedAt = Date.now();
+        });
+        persistActiveBook();
+      },
+
       setChapterBlocks: (chapterId, blocks) => {
         const bookId = get().activeBookId;
         const wordCount = blocks.reduce((acc, b) => acc + b.raw.replace(/\s+/g, '').length, 0);
@@ -365,7 +475,7 @@ export const usePressStore = create<PressState>()(
           newChapters[chId] = {
             id: chId,
             kind: 'chapter',
-            number: `第${newOrder.length}章`,
+            number: formatChineseChapterNum(newOrder.length),
             title: item.title,
             author: book.isAnthology ? book.meta.author : undefined,
             tags: [],
@@ -437,6 +547,38 @@ export const usePressStore = create<PressState>()(
           }
         });
         persistActiveBook();
+      },
+
+      deleteDecorLayer: (layerId) => {
+        set((d) => {
+          const b = d.books.find((x) => x.id === d.activeBookId);
+          if (b) {
+            b.decorLayers = b.decorLayers.filter((l) => l.id !== layerId);
+            b.updatedAt = Date.now();
+          }
+        });
+        persistActiveBook();
+      },
+
+      duplicateDecorLayer: (layerId) => {
+        let createdId: string | null = null;
+        set((d) => {
+          const b = d.books.find((x) => x.id === d.activeBookId);
+          const orig = b?.decorLayers.find((l) => l.id === layerId);
+          if (b && orig) {
+            createdId = `decor-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+            b.decorLayers.push({
+              ...structuredClone(orig),
+              id: createdId,
+              name: `${orig.name} 副本`,
+              xPct: Math.min(82, orig.xPct + 4),
+              yPct: Math.min(84, orig.yPct + 4),
+            });
+            b.updatedAt = Date.now();
+          }
+        });
+        persistActiveBook();
+        return createdId;
       },
 
       saveCurrentAsTemplate: async (name, tags) => {
