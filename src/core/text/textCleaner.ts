@@ -1,4 +1,6 @@
 import type { ContentBlock } from '../schema/types';
+import { startsWithClosingPunctuation } from './lineBreak';
+import { inspectPairs } from './punctuationPairs';
 
 export interface CleanIssue {
   id: string;
@@ -8,41 +10,67 @@ export interface CleanIssue {
   message: string;
   before: string;
   after: string;
+  batchSafe?: boolean;
+  offset?: number;
+}
+
+const trimParagraphEdges = (text: string) => text.replace(/^[ \u3000\t]+|[ \u3000\t]+$/g, '');
+const chineseAsciiEllipsis = /(?<=[\p{Script=Han}“”‘’。，！？：；、])\.{3}(?![.a-z\d/])/giu;
+const unusualEllipsis = /(?<!…)…(?:…{2})?(?!…)|…{5,}|\.{3,}/u;
+const redundantEnumeration = /……\s*(等等|什么的|等)(?=\s*(?:$|[，。；！？、”’）]))/gu;
+const normalizeChineseEllipsis = (text: string) => text.replace(chineseAsciiEllipsis, '……');
+
+export function fixPunctuationFormatting(block: ContentBlock): ContentBlock {
+  if (block.type !== 'paragraph') return block;
+  const raw = normalizeChineseEllipsis(trimParagraphEdges(block.raw));
+  return raw === block.raw ? block : { ...block, raw };
 }
 
 /**
- * 基于 GB/T 15834—2011 的离线标点与空白一致性体检器：
- * - 红灯：未闭合引号（严格豁免 GB 4.8.3.5 多段连续独立引文仅末段收后引号）、超过 12 点省略号
- * - 黄灯：段首尾多余空格、直引号转中文弯引号、... 转 ……、-- 转 ——、……等 连用、超 3 连叹问号、!? 顺序
+ * 按原稿正文段落检查部分标点和空白规则。浏览器断行由排版层处理。
  */
 export function inspectBlocksGB15834(blocks: ContentBlock[]): CleanIssue[] {
   const issues: CleanIssue[] = [];
   let seq = 0;
 
-  // 预扫描多段连续独立引文（GB 4.8.3.5：连续多段以 “ 开头且仅末段以 ” 结尾，属合法不报红灯）
-  const multiParaQuoteAllowed = new Set<string>();
-  for (let i = 0; i < blocks.length; i++) {
-    const cur = blocks[i];
-    if (cur.type !== 'paragraph') continue;
-    const t = cur.raw.trim();
-    if (t.startsWith('“') && !t.includes('”')) {
-      let j = i + 1;
-      while (j < blocks.length && blocks[j].type === 'paragraph' && blocks[j].raw.trim().startsWith('“')) {
-        if (blocks[j].raw.trim().endsWith('”')) {
-          for (let k = i; k <= j; k++) multiParaQuoteAllowed.add(blocks[k].id);
-          break;
-        }
-        j++;
-      }
-    }
-  }
-
-  for (const blk of blocks) {
+  for (const [index, blk] of blocks.entries()) {
     if (blk.type !== 'paragraph') continue;
     const text = blk.raw;
+    const next = blocks[index + 1];
+    const continuesQuote = next?.type === 'paragraph' && next.raw.trimStart().startsWith('“');
+    let lineStart = 0;
+    for (const line of text.split(/(?<=\n)/u)) {
+      const offset = lineStart + line.length - line.trimStart().length;
+      lineStart += line.length;
+      if (!startsWithClosingPunctuation(line)) continue;
+      issues.push({
+        id: `iss-${++seq}`,
+        blockId: blk.id,
+        severity: 'warning',
+        ruleCode: 'PUNCT-START',
+        message: '原稿行首出现禁用标点，请核对是否误换行或多打了标点。',
+        before: text,
+        after: text,
+        offset,
+      });
+    }
+
+    for (const match of text.matchAll(/([，。、；：])\1+/gu)) {
+      const offset = match.index;
+      issues.push({
+        id: `iss-${++seq}`,
+        blockId: blk.id,
+        severity: 'warning',
+        ruleCode: 'PUNCT-REPEAT',
+        message: `连续输入了多个「${match[1]}」，请核对是否重复。`,
+        before: text,
+        after: text.slice(0, offset) + match[1] + text.slice(offset + match[0].length),
+        offset,
+      });
+    }
 
     // 1. 段首尾多余手敲空格
-    const trimmed = text.replace(/^[ \u3000\t]+|[ \u3000\t]+$/g, '');
+    const trimmed = trimParagraphEdges(text);
     if (trimmed !== text) {
       issues.push({
         id: `iss-${++seq}`,
@@ -52,22 +80,42 @@ export function inspectBlocksGB15834(blocks: ContentBlock[]): CleanIssue[] {
         message: '存在段首或段尾手敲空格，建议交由排版引擎统一 2em 缩进',
         before: text,
         after: trimmed,
+        batchSafe: true,
+        offset: /^[ \u3000\t]/.test(text) ? 0 : Math.max(0, trimmed.length - 1),
       });
     }
 
     // 2. 省略号规范（GB 4.11 / A.9.1 / A.9.2）
-    if (/\.{3,}|…{3,}/.test(text)) {
+    const ellipsis = normalizeChineseEllipsis(text);
+    const ellipsisOffset = text.search(ellipsis !== text ? chineseAsciiEllipsis : unusualEllipsis);
+    if (ellipsisOffset >= 0) {
       issues.push({
         id: `iss-${++seq}`,
         blockId: blk.id,
         severity: 'error',
         ruleCode: 'GB-A91',
-        message: '省略号形式不规范或超过十二连点（应统一为六点“……”）',
+        message: ellipsis !== text ? '中文正文中的三个英文点可统一为六点省略号。' : '请核对省略号形式及语境。诗行或段落的省略可以用两个省略号。',
         before: text,
-        after: text.replace(/\.{3,}/g, '……').replace(/…{3,}/g, '……'),
+        after: ellipsis,
+        batchSafe: ellipsis !== text,
+        offset: ellipsisOffset,
       });
     }
-    if (/……\s*(等|等等|什么的)/.test(text)) {
+    const doubleEllipsisOffset = text.search(/(?<!…)…{4}(?!…)/);
+    if (doubleEllipsisOffset >= 0 && text.trim() !== '…………') {
+      issues.push({
+        id: `iss-${++seq}`,
+        blockId: blk.id,
+        severity: 'warning',
+        ruleCode: 'GB-515',
+        message: '两个省略号连用时应单独占一行，请核对是否在省略诗行或段落。',
+        before: text,
+        after: text,
+        offset: doubleEllipsisOffset,
+      });
+    }
+    const enumerationOffset = text.search(redundantEnumeration);
+    if (enumerationOffset >= 0) {
       issues.push({
         id: `iss-${++seq}`,
         blockId: blk.id,
@@ -75,65 +123,64 @@ export function inspectBlocksGB15834(blocks: ContentBlock[]): CleanIssue[] {
         ruleCode: 'GB-A92',
         message: 'GB/T 15834 A.9.2：省略号与“等/等等”不宜同时连用',
         before: text,
-        after: text.replace(/……\s*(等|等等|什么的)/g, '$1'),
+        after: text.replace(redundantEnumeration, '$1'),
+        offset: enumerationOffset,
       });
     }
 
-    // 3. 问叹叠用与顺序（GB 4.3.3.3 / 4.3.3.4）
-    if (/[！!]{4,}|[？?]{4,}/.test(text)) {
+    for (const match of text.matchAll(/[！？!?]+/gu)) {
+      const run = match[0];
+      const normalized = run.replace(/!/g, '！').replace(/\?/g, '？');
+      const mixed = normalized.includes('？') && normalized.includes('！');
+      if (mixed ? normalized === '？！' : run.length <= 3) continue;
+      const replacement = mixed ? (run === '!?' ? '?!' : '？！') : run.slice(0, 3);
       issues.push({
-        id: `iss-${++seq}`,
-        blockId: blk.id,
-        severity: 'warning',
-        ruleCode: 'GB-4333',
-        message: 'GB/T 15834 4.3.3.3：叹号/问号最多叠用三个',
-        before: text,
-        after: text.replace(/！{4,}/g, '！！！').replace(/!{4,}/g, '!!!').replace(/？{4,}/g, '？？？'),
+        id: `iss-${++seq}`, blockId: blk.id, severity: 'warning',
+        ruleCode: mixed ? 'GB-4334' : normalized.startsWith('？') ? 'GB-4233' : 'GB-4333',
+        message: mixed ? '问叹连用时，问号在前、叹号在后，各用一个。' : '语气强烈时同一问号或叹号至多连用三个。',
+        before: text, after: text.slice(0, match.index) + replacement + text.slice(match.index + run.length),
+        offset: match.index,
       });
     }
-    if (/！\？|!\?/.test(text)) {
-      issues.push({
-        id: `iss-${++seq}`,
-        blockId: blk.id,
-        severity: 'warning',
-        ruleCode: 'GB-4334',
-        message: 'GB/T 15834 4.3.3.4：问叹连用建议先问后叹（？！）',
-        before: text,
-        after: text.replace(/！\？/g, '？！').replace(/!\?/g, '?!'),
-      });
-    }
-
-    // 4. 引号闭合检测（带 4.8.3.5 豁免）
-    const openQ = (text.match(/“/g) ?? []).length;
-    const closeQ = (text.match(/”/g) ?? []).length;
-    if (openQ !== closeQ && !multiParaQuoteAllowed.has(blk.id)) {
-      issues.push({
-        id: `iss-${++seq}`,
-        blockId: blk.id,
-        severity: 'error',
-        ruleCode: 'GB-482',
-        message: `中文双引号未成对闭合（前引号 ${openQ} 个，后引号 ${closeQ} 个）`,
-        before: text,
-        after: text,
-      });
+    for (const finding of inspectPairs(text, continuesQuote)) {
+      issues.push({ id: `iss-${++seq}`, blockId: blk.id, severity: 'warning', before: text, after: text, ...finding });
     }
   }
 
   return issues;
 }
 
+/** 拆分选项：joinHardWraps 把单个换行当作折行而非分段（Word / 记事本导出的 TXT 常见） */
+export interface SplitOptions {
+  joinHardWraps?: boolean;
+}
+
+const TERMINAL_PUNCT = /[。！？…」』”’）】》]$/;
+const LATIN_TAIL = /[A-Za-z0-9,.;:!?]$/;
+const LATIN_HEAD = /^[A-Za-z0-9]/;
+
 /** 将纯文本/Markdown 智能拆分为章节与块树 */
 export function splitMarkdownToChapters(
   rawText: string,
   fallbackTitle: string,
+  options: SplitOptions = {},
 ): Array<{ title: string; blocks: ContentBlock[] }> {
+  const joinHardWraps = options.joinHardWraps === true;
   const lines = rawText.replace(/\r\n/g, '\n').split('\n');
   const chapters: Array<{ title: string; blocks: ContentBlock[] }> = [];
   let curTitle = fallbackTitle;
   let curBlocks: ContentBlock[] = [];
   let seq = 0;
+  let paragraphBuffer: string[] = [];
+
+  const flushParagraph = () => {
+    if (paragraphBuffer.length === 0) return;
+    curBlocks.push({ id: `blk-${++seq}`, type: 'paragraph', raw: paragraphBuffer.join('') });
+    paragraphBuffer = [];
+  };
 
   const pushChapterIfNonEmpty = () => {
+    flushParagraph();
     if (curBlocks.length > 0) {
       chapters.push({ title: curTitle, blocks: curBlocks });
     }
@@ -141,7 +188,11 @@ export function splitMarkdownToChapters(
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
-    if (!line) continue;
+    if (!line) {
+      // 空行是段落边界，两种模式下都断开
+      flushParagraph();
+      continue;
+    }
 
     // 识别一级章标题：# 标题 或 第X章
     const h1 = line.match(/^#\s+(.+)$/) || line.match(/^(第[一二三四五六七八九十百千万0-9]+[章回卷节]\s*.*)$/);
@@ -155,6 +206,7 @@ export function splitMarkdownToChapters(
     // 识别二级小节：## 01 蛋糕
     const h2 = line.match(/^##\s+(.+)$/);
     if (h2) {
+      flushParagraph();
       const parts = h2[1].trim().split(/\s+/);
       curBlocks.push({
         id: `blk-${++seq}`,
@@ -168,11 +220,26 @@ export function splitMarkdownToChapters(
 
     // 识别转场符
     if (/^(-{3,}|\*{3,}|={3,}|·\s*·\s*·)$/.test(line)) {
+      flushParagraph();
       curBlocks.push({ id: `blk-${++seq}`, type: 'scene-break', raw: '' });
       continue;
     }
 
-    curBlocks.push({ id: `blk-${++seq}`, type: 'paragraph', raw: line });
+    if (!joinHardWraps) {
+      curBlocks.push({ id: `blk-${++seq}`, type: 'paragraph', raw: line });
+      continue;
+    }
+
+    if (paragraphBuffer.length > 0) {
+      const previous = paragraphBuffer[paragraphBuffer.length - 1];
+      if (TERMINAL_PUNCT.test(previous)) {
+        // 上一行已是完整句子：下一行另起一段
+        flushParagraph();
+      } else if (LATIN_TAIL.test(previous) && LATIN_HEAD.test(line)) {
+        paragraphBuffer[paragraphBuffer.length - 1] = `${previous} `;
+      }
+    }
+    paragraphBuffer.push(line);
   }
 
   pushChapterIfNonEmpty();

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { calculateGridMetrics } from '../core/grid/gridCalculator';
-import { BUILTIN_FONTS, matchesPageScope } from '../core/style/presets';
+import { pageViews } from '../core/grid/pageViews';
+import { matchesPageScope } from '../core/style/presets';
 import type {
   BookProject,
   CanvasEditMode,
@@ -10,45 +11,13 @@ import type {
   PageMasterClass,
 } from '../core/schema/types';
 import { EASE_OUT, getMotionDuration, prefersReducedMotion } from './motion';
-
-export interface PaginatedChapterStart {
-  chapterId: string;
-  number: string;
-  title: string;
-  author?: string;
-  pageNumber: number;
-}
-
-interface PaginatedItem {
-  chapterId: string;
-  blockId: string;
-  type: 'chapter-header' | 'section' | 'scene-break' | 'paragraph' | 'letter';
-  raw: string;
-  number?: string;
-  title?: string;
-  author?: string;
-  isContinuation?: boolean;
-  sliceStart: number;
-  sliceEnd: number;
-}
-
-interface PaginatedPage {
-  pageNumber: number;
-  chapterId: string;
-  chapterTitle: string;
-  chapterTags: string[];
-  isChapterStart: boolean;
-  hasFootnote: boolean;
-  masterClass: PageMasterClass;
-  items: PaginatedItem[];
-  usedH: number;
-}
-
-export interface BlockLocation {
-  chapterId: string;
-  pageNumber: number;
-  spreadIndex: number;
-}
+import { escapeHtml, getFontCssClass } from './book/previewText';
+import { safeColor } from '../core/schema/sanitize';
+import { useBookPagination, type PaginatedPage, type PaginationInfo } from './book/useBookPagination';
+import { keepParagraphDraft, recoverParagraphDraft } from './book/paragraphDraft';
+import { SAMPLE_FOOTNOTE } from '../core/text/escaper';
+import { PageGuides } from './book/PageGuides';
+import { usePageTurn, type PageTurnSignal } from './book/usePageTurn';
 
 interface Props {
   book: BookProject;
@@ -58,17 +27,12 @@ interface Props {
   showGuides: boolean;
   singlePage: boolean;
   spread: number;
-  pageTurnSignal: { dir: number; trigger: 'pointer' | 'keyboard'; seq: number };
-  highlightBlockSignal: { blockId: string; seq: number } | null;
+  pageTurnSignal: PageTurnSignal;
+  highlightBlockSignal: { blockId: string; sliceStart: number; seq: number } | null;
   activeDecorId: string | null;
   decorUploadUrls: Record<string, string>;
   onSpreadChange: (nextSpread: number, trigger?: 'pointer' | 'keyboard') => void;
-  onPaginationComputed: (info: {
-    totalPhysicalPages: number;
-    totalSpreads: number;
-    chapterStarts: PaginatedChapterStart[];
-    blockLocations: Record<string, BlockLocation>;
-  }) => void;
+  onPaginationComputed: (info: PaginationInfo) => void;
   onUpdateChapterBlocks: (chapterId: string, blocks: ContentBlock[]) => void;
   onUpdateSpacing: (kind: 'para' | 'break', valuePt: number) => void;
   onSelectDecor: (layerId: string) => void;
@@ -78,14 +42,6 @@ interface Props {
 }
 
 const CN_NUMS = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-function getFontCssClass(fontId: string, allFonts: FontDescriptor[]): string {
-  return allFonts.find((f) => f.id === fontId)?.cssClass ?? BUILTIN_FONTS[0].cssClass;
-}
 
 function isDecorUnsafe(layer: DecorationLayer): boolean {
   return layer.visible && (layer.xPct < 5 || layer.xPct > 84 || layer.yPct < 5 || layer.yPct > 86);
@@ -117,13 +73,7 @@ export function BookSpreadCanvas({
   const leftPageRef = useRef<HTMLDivElement | null>(null);
   const rightPageRef = useRef<HTMLDivElement | null>(null);
   const measureRef = useRef<HTMLDivElement | null>(null);
-  const lastSnapRef = useRef<{ leftHtml: string; rightHtml: string }>({ leftHtml: '', rightHtml: '' });
-  const flipAnimRef = useRef<Animation | null>(null);
-  const activeLeafRef = useRef<HTMLDivElement | null>(null);
-
   const [measuredPageW, setMeasuredPageW] = useState(390);
-  const [pages, setPages] = useState<PaginatedPage[]>([]);
-  const [chapterStarts, setChapterStarts] = useState<PaginatedChapterStart[]>([]);
   const [liveDragParaGap, setLiveDragParaGap] = useState<number | null>(null);
   const [liveDragBreakGap, setLiveDragBreakGap] = useState<number | null>(null);
   const [liveResizeBadge, setLiveResizeBadge] = useState<{ layerId: string; sizeMm: number } | null>(null);
@@ -137,6 +87,8 @@ export function BookSpreadCanvas({
 
   const grid = calculateGridMetrics(book.style);
   const mm = measuredPageW / grid.sheetWidthMm;
+  const insideBleedMm = grid.isFold || book.style.paper.binding === 'saddle-stitch' ? 0 : grid.bleedMm;
+  const outsideBleedMm = grid.isFold ? 0 : grid.bleedMm;
 
   const effectiveParaGap = liveDragParaGap ?? book.style.typography.paragraphGapPt;
   const effectiveBreakGap = liveDragBreakGap ?? book.style.typography.sceneBreakGapPt;
@@ -146,438 +98,68 @@ export function BookSpreadCanvas({
       const r = book.style.roles;
       const fnMark = book.style.headerFooter.footnoteStyle === 'circled' ? '①' : '[1]';
       const strongClass = getFontCssClass(r.bodyStrong.fontId, allFonts);
+      // 颜色来自样式/模板，只允许 #hex，避免把任意字符串拼进 style 属性
+      const strongColor = safeColor(r.bodyStrong.color, '#1c1b19');
+      const accentColor = safeColor(book.style.typography.accentColor, '#9a3412');
       let html = escapeHtml(raw);
+      html = html.replace(/…{2,}|—{2,}/g, '<span style="white-space:nowrap">$&</span>');
       html = html.replace(
         /\*\*(.+?)\*\*/g,
-        `<strong class="${strongClass}" style="font-weight:${r.bodyStrong.fontWeight};color:${r.bodyStrong.color}">$1</strong>`,
+        `<strong class="${strongClass}" style="font-size:${r.bodyStrong.fontSizePt / r.body.fontSizePt}em;font-weight:${r.bodyStrong.fontWeight};color:${strongColor}">$1</strong>`,
       );
       html = html.replace(
-        /\[\^1\]/g,
-        `<sup style="font-size:${(bodyPx * 0.72).toFixed(1)}px;color:${book.style.typography.accentColor}">${fnMark}</sup>`,
+        /==(.+?)==/g,
+        '<mark style="background:#fef08a;color:inherit;padding:0 1px;border-radius:2px">$1</mark>',
+      );
+      html = html.replace(/~~(.+?)~~/g, '<del>$1</del>');
+      html = html.replace(/\*([^*\n]+?)\*/g, '<em>$1</em>');
+      const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
+      html = html.replace(
+        /\[\^(\d+)\]/g,
+        (_m, numStr: string) => {
+          if (!book.style.headerFooter.showFootnote) return '';
+          const n = Number(numStr);
+          const mark = book.style.headerFooter.footnoteStyle === 'circled'
+            ? (CIRCLED_NUMS[n - 1] ?? fnMark)
+            : `[${n}]`;
+          return `<sup style="font-size:${(bodyPx * 0.72).toFixed(1)}px;color:${accentColor}">${mark}</sup>`;
+        },
       );
       return html;
     },
-    [allFonts, book.style.headerFooter.footnoteStyle, book.style.roles, book.style.typography.accentColor],
+    [allFonts, book.style.headerFooter.footnoteStyle, book.style.headerFooter.showFootnote, book.style.roles, book.style.typography.accentColor],
   );
 
-  // 监测真实渲染页宽 -> 保持 1:1 物理开本比例
+  // Use layout width so an in-flight transform never changes text pagination.
   useEffect(() => {
-    const target = singlePage ? rightPageRef.current : leftPageRef.current;
+    const target = grid.isFold
+      ? bookContainerRef.current?.querySelector<HTMLElement>('.page-sheet') ?? null
+      : singlePage
+        ? rightPageRef.current
+        : leftPageRef.current;
     if (!target) return;
     const measure = () => {
-      const w = target.getBoundingClientRect().width;
-      if (w > 120) setMeasuredPageW(w);
+      const w = target.clientWidth;
+      if (w > 0) setMeasuredPageW(w);
     };
     measure();
     const ro = new ResizeObserver(() => measure());
     ro.observe(target);
     return () => ro.disconnect();
-  }, [singlePage]);
+  }, [singlePage, grid.isFold, grid.foldPanels, grid.sheetWidthMm, grid.sheetHeightMm]);
 
-  // 连续跨页分页引擎（缩小字号、收紧间距、删改文字后，后页自动往前补满！）
-  useEffect(() => {
-    const stage = measureRef.current;
-    if (!stage) return;
-
-    const r = book.style.roles;
-    const boxW = +(grid.typeBoxWidthMm * mm).toFixed(2);
-    const boxH = +(grid.typeBoxHeightMm * mm).toFixed(2);
-    const bodyPx = +(r.body.fontSizePt * 0.352778 * mm).toFixed(2);
-    const paraGapPx = +(book.style.typography.paragraphGapPt * 0.352778 * mm).toFixed(1);
-    const gapPx = +(book.style.typography.sceneBreakGapPt * 0.352778 * mm).toFixed(1);
-    const chNumPx = +(r.chapterNum.fontSizePt * 0.352778 * mm).toFixed(2);
-    const chTitlePx = +(r.chapterTitle.fontSizePt * 0.352778 * mm).toFixed(2);
-    const chAuthorPx = +(r.chapterAuthor.fontSizePt * 0.352778 * mm).toFixed(2);
-    const secNumPx = +(r.sectionNum.fontSizePt * 0.352778 * mm).toFixed(2);
-    const secTitlePx = +(r.sectionTitle.fontSizePt * 0.352778 * mm).toFixed(2);
-
-    const bodyFontClass = getFontCssClass(r.body.fontId, allFonts);
-    const titleFontClass = getFontCssClass(r.chapterTitle.fontId, allFonts);
-
-    stage.style.width = `${boxW}px`;
-
-    const measureHtml = (html: string) => {
-      stage.innerHTML = html;
-      return stage.firstElementChild ? stage.firstElementChild.getBoundingClientRect().height : 0;
-    };
-
-    const nextPages: PaginatedPage[] = [];
-    const nextStarts: PaginatedChapterStart[] = [];
-    let curPage: PaginatedPage | null = null;
-    const fnReservePx = book.style.headerFooter.showFootnote ? +(15 * mm).toFixed(1) : 0;
-    const startOffsetPage = book.style.toc.enabled ? (book.style.toc.versoBlank ? 3 : 2) : 1;
-
-    const openPage = (
-      chId: string,
-      chTitle: string,
-      chTags: string[],
-      chKind: string,
-      isChapterStart: boolean,
-    ) => {
-      if (curPage) nextPages.push(curPage);
-      const pageNumber = startOffsetPage + nextPages.length;
-      const masterClass: PageMasterClass = isChapterStart
-        ? chKind === 'afterword'
-          ? 'back-matter'
-          : chKind === 'interlude'
-            ? 'special-page'
-            : 'chapter-opener'
-        : chKind === 'afterword'
-          ? 'back-matter'
-          : pageNumber % 2 === 1
-            ? 'body-odd'
-            : 'body-even';
-
-      curPage = {
-        pageNumber,
-        chapterId: chId,
-        chapterTitle: chTitle,
-        chapterTags: chTags,
-        isChapterStart,
-        hasFootnote: false,
-        masterClass,
-        items: [],
-        usedH: 0,
-      };
-    };
-
-    for (const chId of book.chapterOrder) {
-      const ch = book.chapters[chId];
-      if (!ch) continue;
-      const chBlocks = blocksMap[chId] ?? [];
-
-      openPage(chId, ch.title, ch.tags, ch.kind, true);
-      const cp = curPage!;
-      nextStarts.push({
-        chapterId: chId,
-        number: ch.number ?? '',
-        title: ch.title,
-        author: ch.author,
-        pageNumber: cp.pageNumber,
-      });
-
-      const headerH = measureHtml(
-        `<div style="padding-bottom:${(5.5 * mm).toFixed(1)}px">
-          ${ch.number ? `<div style="font-size:${chNumPx}px">${escapeHtml(ch.number)}</div>` : ''}
-          <div class="${titleFontClass}" style="font-size:${chTitlePx}px;font-weight:${r.chapterTitle.fontWeight}">${escapeHtml(ch.title)}</div>
-          ${book.isAnthology && ch.author ? `<div style="font-size:${chAuthorPx}px;margin-top:3px">文 / ${escapeHtml(ch.author)}</div>` : ''}
-        </div>`,
-      );
-      cp.items.push({
-        chapterId: chId,
-        blockId: `ch-hdr-${chId}`,
-        type: 'chapter-header',
-        raw: ch.title,
-        number: ch.number,
-        title: ch.title,
-        author: ch.author,
-        sliceStart: 0,
-        sliceEnd: ch.title.length,
-      });
-      cp.usedH += headerH;
-
-      for (const blk of chBlocks) {
-        const activeP = curPage!;
-        const prevItem = activeP.items[activeP.items.length - 1];
-        const gapBefore = prevItem && prevItem.type === 'paragraph' && blk.type === 'paragraph' ? paraGapPx : 0;
-
-        if (blk.type === 'scene-break') {
-          const h = measureHtml(
-            `<div style="padding:${gapPx}px 0;text-align:center;font-size:${secTitlePx}px">${escapeHtml(book.style.typography.sceneBreakSymbol || ' ')}</div>`,
-          );
-          if (activeP.usedH + h > boxH) openPage(chId, ch.title, ch.tags, ch.kind, false);
-          curPage!.items.push({
-            chapterId: chId,
-            blockId: blk.id,
-            type: 'scene-break',
-            raw: '',
-            sliceStart: 0,
-            sliceEnd: 0,
-          });
-          curPage!.usedH += h;
-          continue;
-        }
-
-        if (blk.type === 'section') {
-          const secTopPx = activeP.items.length > 0 ? +(18 * 0.352778 * mm).toFixed(1) : 0;
-          const secBotPx = +(8.5 * 0.352778 * mm).toFixed(1);
-          const h = measureHtml(
-            `<div style="padding-top:${secTopPx}px;padding-bottom:${secBotPx}px"><span style="font-size:${secNumPx}px">${escapeHtml(blk.number ?? '')}</span> <span style="font-size:${secTitlePx}px">${escapeHtml(blk.title ?? blk.raw)}</span></div>`,
-          );
-          if (activeP.usedH + h > boxH) {
-            openPage(chId, ch.title, ch.tags, ch.kind, false);
-            const freshH = measureHtml(
-              `<div style="padding-bottom:${secBotPx}px"><span style="font-size:${secNumPx}px">${escapeHtml(blk.number ?? '')}</span> <span style="font-size:${secTitlePx}px">${escapeHtml(blk.title ?? blk.raw)}</span></div>`,
-            );
-            curPage!.items.push({
-              chapterId: chId,
-              blockId: blk.id,
-              type: 'section',
-              raw: blk.raw,
-              number: blk.number,
-              title: blk.title,
-              sliceStart: 0,
-              sliceEnd: blk.raw.length,
-            });
-            curPage!.usedH += freshH;
-            continue;
-          }
-          curPage!.items.push({
-            chapterId: chId,
-            blockId: blk.id,
-            type: 'section',
-            raw: blk.raw,
-            number: blk.number,
-            title: blk.title,
-            sliceStart: 0,
-            sliceEnd: blk.raw.length,
-          });
-          curPage!.usedH += h;
-          continue;
-        }
-
-        // 正文或引文段落（支持跨页自动拆行流动！）
-        const rawText = blk.raw;
-        const measurePara = (txt: string, isCont: boolean) =>
-          measureHtml(
-            `<p class="prose-cn ${bodyFontClass}" style="font-size:${bodyPx}px;line-height:${book.style.typography.leadingRatio};text-indent:${isCont ? 0 : book.style.typography.firstLineIndentEm}em;font-weight:${r.body.fontWeight}">${formatInlineCollapsed(txt, bodyPx) || '&nbsp;'}</p>`,
-          );
-
-        const fullH = measurePara(rawText, false);
-        const fnAdd = rawText.includes('[^1]') && !activeP.hasFootnote ? fnReservePx : 0;
-
-        if (activeP.usedH + gapBefore + fullH + fnAdd <= boxH) {
-          if (rawText.includes('[^1]')) activeP.hasFootnote = true;
-          activeP.items.push({
-            chapterId: chId,
-            blockId: blk.id,
-            type: 'paragraph',
-            raw: rawText,
-            isContinuation: false,
-            sliceStart: 0,
-            sliceEnd: rawText.length,
-          });
-          activeP.usedH += gapBefore + fullH;
-        } else {
-          let rem = rawText;
-          let offset = 0;
-          let isCont = false;
-          while (rem.length > 0) {
-            const pg = curPage!;
-            const prevIsPara = pg.items.length > 0 && pg.items[pg.items.length - 1].type === 'paragraph';
-            const avail =
-              boxH -
-              pg.usedH -
-              (prevIsPara ? paraGapPx : 0) -
-              (rem.includes('[^1]') && !pg.hasFootnote ? fnReservePx : 0);
-            const oneLineH = bodyPx * book.style.typography.leadingRatio;
-            if (avail < oneLineH * 1.15) {
-              openPage(chId, ch.title, ch.tags, ch.kind, false);
-              continue;
-            }
-            const remH = measurePara(rem, isCont);
-            if (remH <= avail) {
-              if (rem.includes('[^1]')) pg.hasFootnote = true;
-              pg.items.push({
-                chapterId: chId,
-                blockId: blk.id,
-                type: 'paragraph',
-                raw: rem,
-                isContinuation: isCont,
-                sliceStart: offset,
-                sliceEnd: offset + rem.length,
-              });
-              pg.usedH += remH + (prevIsPara ? paraGapPx : 0);
-              break;
-            }
-            let lo = 1;
-            let hi = rem.length;
-            let best = 1;
-            while (lo <= hi) {
-              const mid = (lo + hi) >> 1;
-              if (measurePara(rem.slice(0, mid), isCont) <= avail) {
-                best = mid;
-                lo = mid + 1;
-              } else {
-                hi = mid - 1;
-              }
-            }
-            while (best > 1 && /(\*|\[\^|\[\^1|\[)$/.test(rem.slice(0, best))) best--;
-            const chunk = rem.slice(0, best);
-            if (chunk.includes('[^1]')) pg.hasFootnote = true;
-            pg.items.push({
-              chapterId: chId,
-              blockId: blk.id,
-              type: 'paragraph',
-              raw: chunk,
-              isContinuation: isCont,
-              sliceStart: offset,
-              sliceEnd: offset + best,
-            });
-            offset += best;
-            rem = rem.slice(best);
-            isCont = true;
-            if (rem.length > 0) openPage(chId, ch.title, ch.tags, ch.kind, false);
-          }
-        }
-      }
-    }
-
-    if (curPage) nextPages.push(curPage);
-    stage.innerHTML = '';
-
-    const frontCount = book.style.toc.enabled ? (book.style.toc.versoBlank ? 2 : 1) : 0;
-    const totalPhysicalPages = frontCount + nextPages.length;
-    const totalSpreads = Math.max(1, (frontCount > 0 ? 1 : 0) + Math.ceil(nextPages.length / 2));
-
-    const blockLocations: Record<string, BlockLocation> = {};
-    nextPages.forEach((pg, pgIdx) => {
-      const spreadIdx = (frontCount > 0 ? 1 : 0) + Math.floor(pgIdx / 2);
-      for (const it of pg.items) {
-        if (!blockLocations[it.blockId]) {
-          blockLocations[it.blockId] = {
-            chapterId: it.chapterId,
-            pageNumber: pg.pageNumber,
-            spreadIndex: spreadIdx,
-          };
-        }
-      }
-    });
-
-    setPages(nextPages);
-    setChapterStarts(nextStarts);
-    onPaginationComputed({ totalPhysicalPages, totalSpreads, chapterStarts: nextStarts, blockLocations });
-  }, [allFonts, blocksMap, book, formatInlineCollapsed, grid.typeBoxHeightMm, grid.typeBoxWidthMm, mm, onPaginationComputed]);
-
-  // 真实 3D 物理纸页翻动动画（绕中缝折痕 rotateY 180° + 纸面正反双面 + 实时折光投影，可中途打断）
-  useLayoutEffect(() => {
-    const container = bookContainerRef.current;
-    const leftEl = leftPageRef.current;
-    const rightEl = rightPageRef.current;
-    const prevSnap = lastSnapRef.current;
-
-    const cleanupLeaf = () => {
-      if (flipAnimRef.current) {
-        flipAnimRef.current.cancel();
-        flipAnimRef.current = null;
-      }
-      if (activeLeafRef.current) {
-        activeLeafRef.current.remove();
-        activeLeafRef.current = null;
-      }
-    };
-
-    if (pageTurnSignal.dir && pageTurnSignal.seq > 0 && container && leftEl && rightEl) {
-      cleanupLeaf();
-      const dur = getMotionDuration(560, pageTurnSignal.trigger);
-      const reduced = prefersReducedMotion();
-
-      if (reduced) {
-        const fadeKf = [{ opacity: 0.2 }, { opacity: 1 }];
-        leftEl.animate(fadeKf, { duration: 150, easing: 'ease-out' });
-        rightEl.animate(fadeKf, { duration: 150, easing: 'ease-out' });
-      } else if (singlePage) {
-        const dir = pageTurnSignal.dir;
-        rightEl.style.transformOrigin = dir > 0 ? 'left center' : 'right center';
-        const anim = rightEl.animate(
-          [
-            { transform: `rotateY(${dir > 0 ? 28 : -28}deg)`, opacity: 0.55 },
-            { transform: 'rotateY(0deg)', opacity: 1 },
-          ],
-          { duration: getMotionDuration(380, pageTurnSignal.trigger), easing: EASE_OUT },
-        );
-        anim.onfinish = () => {
-          rightEl.style.transformOrigin = '';
-        };
-      } else if (prevSnap.leftHtml || prevSnap.rightHtml) {
-        const forward = pageTurnSignal.dir > 0;
-        const bg = book.style.paper.paperBgPreview || '#fdfcf9';
-        const leaf = document.createElement('div');
-        leaf.className = 'page-turn-leaf';
-        leaf.style.left = forward ? '50%' : '0';
-        leaf.style.transformOrigin = forward ? 'left center' : 'right center';
-
-        const front = document.createElement('div');
-        front.className = 'page-turn-face';
-        front.style.background = bg;
-        front.innerHTML = forward ? prevSnap.rightHtml : prevSnap.leftHtml;
-
-        const back = document.createElement('div');
-        back.className = 'page-turn-face page-turn-face-back';
-        back.style.background = bg;
-        back.innerHTML = forward ? leftEl.innerHTML : rightEl.innerHTML;
-
-        const sheenFront = document.createElement('div');
-        sheenFront.style.cssText =
-          'position:absolute;inset:0;pointer-events:none;background:linear-gradient(to right, rgba(0,0,0,0.14), rgba(255,255,255,0.08) 38%, transparent 72%);';
-        front.appendChild(sheenFront);
-
-        const sheenBack = document.createElement('div');
-        sheenBack.style.cssText =
-          'position:absolute;inset:0;pointer-events:none;background:linear-gradient(to left, rgba(0,0,0,0.14), rgba(255,255,255,0.08) 38%, transparent 72%);';
-        back.appendChild(sheenBack);
-
-        leaf.appendChild(front);
-        leaf.appendChild(back);
-        container.appendChild(leaf);
-        activeLeafRef.current = leaf;
-
-        // 翻页落地一侧先保持原页，待纸页翻到 50% 后自然显露新页
-        const incomingEl = forward ? leftEl : rightEl;
-        const incomingAnim = incomingEl.animate(
-          [
-            { opacity: 0.15, offset: 0 },
-            { opacity: 0.15, offset: 0.48 },
-            { opacity: 1, offset: 0.56 },
-            { opacity: 1, offset: 1 },
-          ],
-          { duration: dur, easing: 'linear' },
-        );
-
-        const anim = leaf.animate(
-          forward
-            ? [
-                { transform: 'rotateY(0deg)' },
-                { transform: 'rotateY(-90deg)', offset: 0.48 },
-                { transform: 'rotateY(-180deg)' },
-              ]
-            : [
-                { transform: 'rotateY(0deg)' },
-                { transform: 'rotateY(90deg)', offset: 0.48 },
-                { transform: 'rotateY(180deg)' },
-              ],
-          { duration: dur, easing: 'cubic-bezier(0.28, 0.72, 0.22, 1)' },
-        );
-        flipAnimRef.current = anim;
-        anim.onfinish = () => {
-          incomingAnim.cancel();
-          cleanupLeaf();
-        };
-        anim.oncancel = () => {
-          incomingAnim.cancel();
-          leaf.remove();
-        };
-      }
-    }
-
-    // 拍下本帧稳定状态供下一次翻页作翻出面使用
-    if (leftEl && rightEl) {
-      lastSnapRef.current = {
-        leftHtml: leftEl.innerHTML,
-        rightHtml: rightEl.innerHTML,
-      };
-    }
-
-    return () => {
-      cleanupLeaf();
-    };
-  }, [pageTurnSignal, spread, pages, singlePage, book.style.paper.paperBgPreview]);
+  const { pages, chapterStarts } = useBookPagination(
+    book, blocksMap, allFonts, grid, mm, singlePage, measureRef, formatInlineCollapsed, onPaginationComputed,
+  );
 
   // 审稿问题点击回跳：定位并高亮闪烁对应段落
   useEffect(() => {
     if (!highlightBlockSignal) return;
     const raf = requestAnimationFrame(() => {
-      const target = document.querySelector<HTMLElement>(`.block-editable[data-bid="${highlightBlockSignal.blockId}"]`);
+      const { blockId, sliceStart } = highlightBlockSignal;
+      const target = bookContainerRef.current?.querySelector<HTMLElement>(
+        `.page-sheet .block-editable[data-bid="${CSS.escape(blockId)}"][data-slice-start="${sliceStart}"]`,
+      );
       if (target) {
         target.scrollIntoView({ behavior: 'smooth', block: 'center' });
         target.classList.remove('audit-spotlight');
@@ -595,28 +177,27 @@ export function BookSpreadCanvas({
   useLayoutEffect(() => {
     const rightEl = rightPageRef.current;
     const leftEl = leftPageRef.current;
-    if (prevSingleRef.current !== singlePage && rightEl && prevRightRectRef.current) {
+    if (!rightEl) return;
+    const last = rightEl.getBoundingClientRect();
+    let zoom: Animation | undefined;
+    let reveal: Animation | undefined;
+    if (prevSingleRef.current !== singlePage && prevRightRectRef.current) {
       const first = prevRightRectRef.current;
-      const last = rightEl.getBoundingClientRect();
       const dur = getMotionDuration(450, 'pointer');
       if (!prefersReducedMotion() && first.width > 0 && last.width > 0) {
         const dx = first.left + first.width / 2 - (last.left + last.width / 2);
         const dy = first.top + first.height / 2 - (last.top + last.height / 2);
         const sx = first.width / last.width;
         const sy = first.height / last.height;
-        rightEl.style.zIndex = '20';
-        const anim = rightEl.animate(
+        zoom = rightEl.animate(
           [
-            { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})` },
-            { transform: 'translate3d(0, 0, 0) scale(1, 1)' },
+            { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`, zIndex: 20 },
+            { transform: 'translate3d(0, 0, 0) scale(1, 1)', zIndex: 20 },
           ],
           { duration: dur, easing: EASE_OUT },
         );
-        anim.onfinish = () => {
-          rightEl.style.zIndex = '';
-        };
         if (!singlePage && leftEl) {
-          leftEl.animate(
+          reveal = leftEl.animate(
             [
               { opacity: 0, transform: 'translate3d(-14px, 0, 0)', offset: 0 },
               { opacity: 0, transform: 'translate3d(-14px, 0, 0)', offset: 0.45 },
@@ -628,8 +209,12 @@ export function BookSpreadCanvas({
       }
     }
     prevSingleRef.current = singlePage;
-    if (rightEl) prevRightRectRef.current = rightEl.getBoundingClientRect();
-  }, [singlePage]);
+    prevRightRectRef.current = last;
+    return () => {
+      zoom?.cancel();
+      reveal?.cancel();
+    };
+  }, [singlePage, grid.isFold, grid.sheetWidthMm, grid.sheetHeightMm]);
 
   // Enter / Backspace 后的相邻段落 FLIP 平滑让位 + 精准光标还原
   useLayoutEffect(() => {
@@ -876,6 +461,8 @@ export function BookSpreadCanvas({
           layer.visible &&
           matchesPageScope(layer.scope, { pageNumber, masterClass, chapterId, chapterTags }),
       )
+      .slice()
+      .sort((a, b) => a.zIndex - b.zIndex)
       .map((layer) => {
         const sizePx = +(layer.sizeMm * mm).toFixed(1);
         const unsafe = isDecorUnsafe(layer);
@@ -942,121 +529,10 @@ export function BookSpreadCanvas({
         );
       });
 
-  const renderGuides = (isRight: boolean) => {
-    if (!showGuides) return null;
-    const binding = book.style.paper.binding;
-    const isSaddle = binding === 'saddle-stitch';
-    const bleedPx = +(grid.bleedMm * mm).toFixed(2);
-    const insideBleedMm = isSaddle ? 0 : grid.bleedMm;
-    const insideBleedPx = +(insideBleedMm * mm).toFixed(2);
-
-    const boxL = +((isRight ? insideBleedMm + book.style.margins.insideMm : grid.bleedMm + book.style.margins.outsideMm) * mm).toFixed(2);
-    const boxR = +((isRight ? grid.bleedMm + book.style.margins.outsideMm : insideBleedMm + book.style.margins.insideMm) * mm).toFixed(2);
-    const boxT = +((grid.bleedMm + book.style.margins.topMm) * mm).toFixed(2);
-    const boxB = +((grid.bleedMm + book.style.margins.bottomMm) * mm).toFixed(2);
-
-    // 装订安全订口线（相对中缝的距离）
-    const safeInsidePx = +((insideBleedMm + grid.minInsideMm) * mm).toFixed(2);
-    // 胶装铣背+翻阅吃口阴影宽度（约 6mm）；锁线约 3.5mm；骑马钉中缝 1.5mm
-    const eatZoneMm = binding === 'perfect' ? 6 : binding === 'smyth-sewn' ? 3.5 : 1.5;
-    const eatZonePx = +((insideBleedMm + eatZoneMm) * mm).toFixed(2);
-
-    const bindingLabel =
-      binding === 'perfect'
-        ? `胶装安全订口 ${grid.minInsideMm}mm`
-        : binding === 'smyth-sewn'
-          ? `锁线安全订口 ${grid.minInsideMm}mm`
-          : `骑马钉中缝安全线 ${grid.minInsideMm}mm`;
-
-    return (
-      <>
-        {/* 纸张外轮廓（出血边） */}
-        <div
-          className="absolute inset-0 pointer-events-none z-30"
-          style={{
-            borderTop: '1px solid rgba(239,68,68,0.45)',
-            borderBottom: '1px solid rgba(239,68,68,0.45)',
-            borderLeft: isSaddle && isRight ? 'none' : '1px solid rgba(239,68,68,0.45)',
-            borderRight: isSaddle && !isRight ? 'none' : '1px solid rgba(239,68,68,0.45)',
-          }}
-        />
-
-        {/* 成品裁切线：骑马钉中缝不裁切，仅画天地与外切口三边 */}
-        <div
-          className="absolute pointer-events-none z-30"
-          style={{
-            top: `${bleedPx}px`,
-            bottom: `${bleedPx}px`,
-            left: isRight ? `${insideBleedPx}px` : `${bleedPx}px`,
-            right: isRight ? `${bleedPx}px` : `${insideBleedPx}px`,
-            borderTop: '1px dashed rgba(239,68,68,0.68)',
-            borderBottom: '1px dashed rgba(239,68,68,0.68)',
-            borderLeft: isSaddle && isRight ? 'none' : '1px dashed rgba(239,68,68,0.68)',
-            borderRight: isSaddle && !isRight ? 'none' : '1px dashed rgba(239,68,68,0.68)',
-          }}
-        >
-          <span className="absolute bottom-0.5 right-1 text-[8px] font-mono text-red-600 bg-white/85 px-1">
-            {isSaddle ? `成品线(骑马钉中缝无内侧出血)` : `成品线(四周${grid.bleedMm}mm出血)`}
-          </span>
-        </div>
-
-        {/* 装订吃口区（紧贴中缝，不同装订方式宽窄与工艺明显区分） */}
-        <div
-          className="absolute top-0 bottom-0 pointer-events-none z-30"
-          style={{
-            width: `${eatZonePx}px`,
-            ...(isRight ? { left: 0 } : { right: 0 }),
-            background:
-              binding === 'perfect'
-                ? 'repeating-linear-gradient(135deg, rgba(217,119,6,0.16), rgba(217,119,6,0.16) 4px, rgba(217,119,6,0.05) 4px, rgba(217,119,6,0.05) 8px)'
-                : binding === 'smyth-sewn'
-                  ? 'rgba(59,130,246,0.09)'
-                  : 'rgba(16,185,129,0.10)',
-          }}
-        >
-          {/* 骑马钉订书针 / 锁线针脚示意 */}
-          {isSaddle && isRight && (
-            <>
-              <div className="absolute left-0 top-[26%] w-1.5 h-4 bg-emerald-700/80 rounded-r-xs" />
-              <div className="absolute left-0 bottom-[26%] w-1.5 h-4 bg-emerald-700/80 rounded-r-xs" />
-            </>
-          )}
-          {binding === 'smyth-sewn' && isRight && (
-            <div className="absolute left-0 inset-y-8 border-l-2 border-dotted border-blue-600/70" />
-          )}
-        </div>
-
-        {/* 装订最低安全订口虚线 */}
-        <div
-          className="absolute top-0 bottom-0 pointer-events-none z-30"
-          style={{
-            ...(isRight ? { left: `${safeInsidePx}px` } : { right: `${safeInsidePx}px` }),
-            borderLeft: grid.insideUnsafe ? '1.5px dashed rgba(220,38,38,0.95)' : '1px dashed rgba(217,119,6,0.85)',
-          }}
-        >
-          {isRight && (
-            <span
-              className={`absolute top-1 left-1 text-[8px] font-mono px-1 whitespace-nowrap rounded-xs ${
-                grid.insideUnsafe ? 'bg-red-600 text-white' : 'bg-amber-50/95 text-amber-800 border border-amber-300/70'
-              }`}
-            >
-              {bindingLabel}
-            </span>
-          )}
-        </div>
-
-        {/* 版心大格子 */}
-        <div
-          className="absolute border border-sky-500/60 pointer-events-none z-30"
-          style={{ top: `${boxT}px`, bottom: `${boxB}px`, left: `${boxL}px`, right: `${boxR}px` }}
-        >
-          <span className="absolute bottom-0.5 left-1 text-[8px] font-mono text-sky-600 bg-white/85 px-1">
-            版心大格子 ({grid.typeBoxWidthMm}×{grid.typeBoxHeightMm}mm)
-          </span>
-        </div>
-      </>
-    );
-  };
+  const renderGuides = (isRight: boolean) => showGuides && (
+    <PageGuides style={book.style} grid={grid} mm={mm} isRight={isRight}
+      insideBleedMm={insideBleedMm} outsideBleedMm={outsideBleedMm} />
+  );
 
   const renderBodyPage = (pageObj: PaginatedPage | null, isRight: boolean) => {
     const r = book.style.roles;
@@ -1072,8 +548,11 @@ export function BookSpreadCanvas({
     const secNumPx = +(r.sectionNum.fontSizePt * 0.352778 * mm).toFixed(2);
     const secTitlePx = +(r.sectionTitle.fontSizePt * 0.352778 * mm).toFixed(2);
 
-    const boxL = +((grid.bleedMm + (isRight ? book.style.margins.insideMm : book.style.margins.outsideMm)) * mm).toFixed(2);
-    const boxR = +((grid.bleedMm + (isRight ? book.style.margins.outsideMm : book.style.margins.insideMm)) * mm).toFixed(2);
+    const inner = (insideBleedMm + book.style.margins.insideMm) * mm;
+    const outer = (outsideBleedMm + book.style.margins.outsideMm) * mm;
+    const mirrored = book.style.margins.mirrorOddEven;
+    const boxL = !mirrored || isRight ? inner : outer;
+    const boxR = !mirrored || isRight ? outer : inner;
     const boxT = +((grid.bleedMm + book.style.margins.topMm) * mm).toFixed(2);
     const boxB = +((grid.bleedMm + book.style.margins.bottomMm) * mm).toFixed(2);
 
@@ -1110,20 +589,408 @@ export function BookSpreadCanvas({
     const bodyFontClass = getFontCssClass(r.body.fontId, allFonts);
     const titleFontClass = getFontCssClass(r.chapterTitle.fontId, allFonts);
     const secNumClass = getFontCssClass(r.sectionNum.fontId, allFonts);
+    const headerFontClass = getFontCssClass(r.header.fontId, allFonts);
+    const pageNumFontClass = getFontCssClass(r.pageNum.fontId, allFonts);
+    const quoteFontClass = getFontCssClass(r.quote.fontId, allFonts);
+    const quotePx = +(r.quote.fontSizePt * 0.352778 * mm).toFixed(2);
     const fnClass = getFontCssClass(r.footnote.fontId, allFonts);
     const fnMark = book.style.headerFooter.footnoteStyle === 'circled' ? '①' : '[1]';
+
+    const renderItems = (items: PaginatedPage['columns'][number]) => items.map((item, idx) => {
+    const prev = idx > 0 ? items[idx - 1] : null;
+    const showParaHandle = prev && prev.type === 'paragraph' && item.type === 'paragraph';
+
+    if (item.type === 'chapter-header') {
+      const isRoute = book.style.templateId === 'route-modern';
+      const isEditorial = book.style.templateId === 'editorial-sans';
+      const isDual = book.style.templateId === 'dual-column';
+      const chNumAlign = r.chapterNum.align === 'justify' ? 'left' : r.chapterNum.align;
+      const chTitleAlign = r.chapterTitle.align === 'justify' ? 'left' : r.chapterTitle.align;
+      const chAuthorAlign = r.chapterAuthor.align === 'justify' ? 'left' : r.chapterAuthor.align;
+      const offsetStyle = (off?: { dx: number; dy: number }) =>
+        off && (off.dx || off.dy) ? `translate(${(off.dx * mm).toFixed(2)}px, ${(off.dy * mm).toFixed(2)}px)` : undefined;
+      return (
+        <div
+          key={item.blockId}
+          style={{
+            marginBottom: `${(5.5 * mm).toFixed(1)}px`,
+            textAlign: chTitleAlign,
+          }}
+        >
+          {isEditorial && (
+            <div
+              className="mb-2"
+              style={{
+                width: `${(10 * mm).toFixed(1)}px`,
+                height: '2.5px',
+                background: book.style.typography.accentColor,
+                marginLeft: chTitleAlign === 'center' ? 'auto' : chTitleAlign === 'right' ? 'auto' : 0,
+                marginRight: chTitleAlign === 'center' ? 'auto' : 0,
+              }}
+            />
+          )}
+          {item.number && (
+            <div
+              className={getFontCssClass(r.chapterNum.fontId, allFonts)}
+              style={{
+                fontSize: `${chNumPx}px`,
+                color: r.chapterNum.color,
+                fontWeight: r.chapterNum.fontWeight,
+                textAlign: chNumAlign,
+                letterSpacing: `${r.chapterNum.trackingEm ?? 0.24}em`,
+                transform: offsetStyle(r.chapterNum.offsetMm),
+              }}
+            >
+              {item.number}
+            </div>
+          )}
+          <div
+            className={`${titleFontClass} mt-0.5`}
+            style={{
+              fontSize: `${chTitlePx}px`,
+              color: r.chapterTitle.color,
+              fontWeight: r.chapterTitle.fontWeight,
+              textAlign: chTitleAlign,
+              letterSpacing: `${r.chapterTitle.trackingEm ?? 0.12}em`,
+              transform: offsetStyle(r.chapterTitle.offsetMm),
+            }}
+          >
+            {item.title}
+          </div>
+          {item.subtitle && (
+            <div
+              className={`mt-0.5 ${getFontCssClass(r.chapterAuthor.fontId, allFonts)}`}
+              style={{ fontSize: `${Math.max(chAuthorPx, chTitlePx * 0.65)}px`, color: r.chapterAuthor.color, textAlign: chTitleAlign }}
+            >
+              {item.subtitle}
+            </div>
+          )}
+          {item.author && (
+            <div
+              className={`mt-1 ${getFontCssClass(r.chapterAuthor.fontId, allFonts)}`}
+              style={{
+                fontSize: `${chAuthorPx}px`,
+                color: r.chapterAuthor.color,
+                fontWeight: r.chapterAuthor.fontWeight,
+                textAlign: chAuthorAlign,
+                letterSpacing: r.chapterAuthor.trackingEm ? `${r.chapterAuthor.trackingEm}em` : undefined,
+                transform: offsetStyle(r.chapterAuthor.offsetMm),
+              }}
+            >
+              文 / {item.author}
+            </div>
+          )}
+          {isRoute && (
+            <div className="flex items-center gap-1.5 mt-2 max-w-[68%]">
+              <span
+                className="w-1.5 h-1.5 rounded-full border shrink-0"
+                style={{ borderColor: book.style.typography.accentColor }}
+              />
+              <div
+                className="flex-1 border-b border-dashed"
+                style={{ borderColor: book.style.typography.accentColor }}
+              />
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ background: book.style.typography.accentColor }}
+              />
+            </div>
+          )}
+          {isDual && (
+            <div
+              className="mx-auto mt-2"
+              style={{
+                width: `${(24 * mm).toFixed(1)}px`,
+                borderTop: `1px solid ${book.style.typography.accentColor}66`,
+                borderBottom: `0.5px solid ${book.style.typography.accentColor}44`,
+                height: '3px',
+              }}
+            />
+          )}
+        </div>
+      );
+    }
+
+    if (item.type === 'section') {
+      const secTopPx = idx === 0 ? 0 : +(18 * 0.352778 * mm).toFixed(1);
+      const secBotPx = +(10 * 0.352778 * mm).toFixed(1);
+      return (
+        <div
+          key={item.blockId}
+          data-bid={item.blockId}
+          className="flex items-baseline"
+          style={{
+            marginTop: `${secTopPx}px`,
+            marginBottom: `${secBotPx}px`,
+            justifyContent:
+              r.sectionTitle.align === 'center'
+                ? 'center'
+                : r.sectionTitle.align === 'right'
+                  ? 'flex-end'
+                  : 'flex-start',
+          }}
+        >
+          {item.number && (
+            <span
+              className={`${secNumClass} leading-none mr-2`}
+              style={{
+                fontSize: `${secNumPx}px`,
+                color: r.sectionNum.color,
+                fontWeight: r.sectionNum.fontWeight,
+              }}
+            >
+              {item.number}
+            </span>
+          )}
+          <span
+            className={getFontCssClass(r.sectionTitle.fontId, allFonts)}
+            style={{
+              fontSize: `${secTitlePx}px`,
+              color: r.sectionTitle.color,
+              fontWeight: r.sectionTitle.fontWeight,
+            }}
+          >
+            {item.title ?? item.raw}
+          </span>
+        </div>
+      );
+    }
+
+    if (item.type === 'scene-break') {
+      const sym = book.style.typography.sceneBreakSymbol;
+      return (
+        <div
+          key={item.blockId}
+          onPointerDown={(e) => startGapDrag(e, 'break')}
+          className="v-gap-handle text-center"
+          style={{ padding: `${gapPx}px 0` }}
+        >
+          <div className="gap-bar absolute inset-x-0 top-0 border-t border-dashed border-sky-500/80 pointer-events-none" />
+          <div className="gap-bar absolute inset-x-0 bottom-0 border-b border-dashed border-sky-500/80 pointer-events-none" />
+          <div className="gap-bar absolute right-0 top-1/2 -translate-y-1/2 text-[8px] font-mono text-sky-600 bg-white/95 px-1 rounded pointer-events-none">
+            ↕ 转场 {effectiveBreakGap}pt
+          </div>
+          {sym === '' ? (
+            <span className="inline-block opacity-40 text-[9px] font-mono text-sky-600">
+              {showGuides || mode === 'spacing' ? '[ 纯空行转场 ]' : '\u00A0'}
+            </span>
+          ) : sym === '—' ? (
+            <div
+              className="mx-auto"
+              style={{ width: `${(18 * mm).toFixed(1)}px`, height: '0.75px', background: `${book.style.typography.accentColor}aa` }}
+            />
+          ) : (
+            <span style={{ fontSize: `${secTitlePx}px`, color: book.style.typography.accentColor, letterSpacing: '0.18em' }}>
+              {sym}
+            </span>
+          )}
+        </div>
+      );
+    }
+
+    if (item.type === 'letter' || item.type === 'poem') {
+      const padY = +(8 * 0.352778 * mm).toFixed(1);
+      return (
+        <div
+          key={item.blockId}
+          data-bid={item.blockId}
+          className={quoteFontClass}
+          style={{
+            padding: item.type === 'poem' ? `${padY}px 1.5em` : `${padY}px 1em ${padY}px 2em`,
+            fontSize: `${quotePx}px`,
+            lineHeight: book.style.typography.leadingRatio,
+            color: r.quote.color,
+            fontWeight: r.quote.fontWeight,
+            textAlign: item.type === 'poem' && r.quote.align === 'justify' ? 'left' : r.quote.align,
+            letterSpacing: r.quote.trackingEm ? `${r.quote.trackingEm}em` : undefined,
+            whiteSpace: 'pre-wrap',
+          }}
+        >
+          <div dangerouslySetInnerHTML={{ __html: formatInlineCollapsed(item.raw, quotePx) }} />
+          {item.signature && <div className="text-right mt-1">{item.signature}</div>}
+          {item.date && <div className="text-right opacity-70 text-[0.9em]">{item.date}</div>}
+        </div>
+      );
+    }
+
+    if (item.type === 'image') {
+      const imgUrl = item.assetId ? decorUploadUrls[item.assetId] : undefined;
+      const widthPct = Math.max(15, Math.min(100, item.widthPercent ?? 80));
+      return (
+        <figure key={item.blockId} data-bid={item.blockId} className="my-2 flex flex-col items-center">
+          {imgUrl ? (
+            <img src={imgUrl} alt={item.caption ?? ''} style={{ width: `${widthPct}%`, height: 'auto' }} />
+          ) : (
+            <div
+              className="border border-dashed border-stone-300 text-stone-400 text-center py-4 px-2"
+              style={{ width: `${widthPct}%`, fontSize: `${footPx}px` }}
+            >
+              {item.caption || '插图占位'}
+            </div>
+          )}
+          {item.caption && (
+            <figcaption className={`${fnClass} mt-1 text-center`} style={{ fontSize: `${footPx}px`, color: r.footnote.color }}>
+              {item.caption}
+            </figcaption>
+          )}
+        </figure>
+      );
+    }
+
+    return (
+      <div key={`${item.blockId}-${item.sliceStart}`}>
+        {showParaHandle && (
+          <div
+            onPointerDown={(e) => startGapDrag(e, 'para')}
+            className="v-gap-handle flex items-center justify-center"
+            style={{ height: `${paraGapPx}px` }}
+          >
+            <div className="gap-bar w-full flex items-center gap-1 pointer-events-none">
+              <div className="flex-1 border-t border-dashed border-sky-500/80" />
+              <span className="text-[8px] font-mono text-sky-600 bg-white/95 px-1 rounded">
+                ↕ 段距 {effectiveParaGap}pt
+              </span>
+              <div className="flex-1 border-t border-dashed border-sky-500/80" />
+            </div>
+          </div>
+        )}
+        <p
+          data-bid={item.blockId}
+          data-slice-start={item.sliceStart}
+          contentEditable={mode === 'text' ? 'plaintext-only' : false}
+          suppressContentEditableWarning
+          onInput={(e) => {
+            const key = JSON.stringify([book.id, item.chapterId, item.blockId, item.sliceStart, item.sliceEnd]);
+            keepParagraphDraft(key, item.raw, e.currentTarget.innerText);
+          }}
+          onFocus={(e) => {
+            if (mode !== 'text') return;
+            const chBlocks = blocksMap[item.chapterId] ?? [];
+            const blk = chBlocks.find((b) => b.id === item.blockId);
+            if (blk) {
+              const raw = blk.raw.slice(item.sliceStart, item.sliceEnd);
+              const key = JSON.stringify([book.id, item.chapterId, item.blockId, item.sliceStart, item.sliceEnd]);
+              const recovered = recoverParagraphDraft(key, raw);
+              e.currentTarget.textContent = recovered ?? raw;
+              if (recovered !== undefined) onToast('已找回本标签页尚未提交的段落草稿');
+            }
+          }}
+          onKeyDown={(e) => {
+            if (mode !== 'text' || e.nativeEvent.isComposing) return;
+            const chBlocks = [...(blocksMap[item.chapterId] ?? [])];
+            const bIdx = chBlocks.findIndex((b) => b.id === item.blockId);
+            if (bIdx < 0) return;
+
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              const sel = window.getSelection();
+              const pos = sel && sel.rangeCount ? sel.getRangeAt(0).startOffset : (e.currentTarget.textContent ?? '').length;
+              const edited = e.currentTarget.innerText;
+              const blk = chBlocks[bIdx];
+              const fullText = blk.raw.slice(0, item.sliceStart) + edited + blk.raw.slice(item.sliceEnd);
+              const absPos = item.sliceStart + pos;
+              const before = fullText.slice(0, absPos);
+              const after = fullText.slice(absPos);
+              const newId = `blk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+
+              oldBlockTopsRef.current = snapshotVisibleBlocks();
+              newBlockIdRef.current = newId;
+              suppressBlurRef.current = true;
+
+              if (before.trim() === '----' || before.trim() === '---') {
+                chBlocks.splice(
+                  bIdx,
+                  1,
+                  { id: `sb-${Date.now()}`, type: 'scene-break', raw: '' },
+                  { id: newId, type: 'paragraph', raw: after },
+                );
+                onToast('已转换为场景转场符');
+              } else {
+                chBlocks[bIdx] = { ...blk, raw: before };
+                chBlocks.splice(bIdx + 1, 0, { id: newId, type: 'paragraph', raw: after });
+              }
+              pendingFocusRef.current = { chapterId: item.chapterId, blockId: newId, offset: 0 };
+              onUpdateChapterBlocks(item.chapterId, chBlocks);
+              return;
+            }
+
+            if (e.key === 'Backspace') {
+              const sel = window.getSelection();
+              const atStart = sel && sel.isCollapsed && sel.rangeCount && sel.getRangeAt(0).startOffset === 0 && item.sliceStart === 0;
+              if (atStart && bIdx > 0) {
+                e.preventDefault();
+                const prevBlk = chBlocks[bIdx - 1];
+                const blk = chBlocks[bIdx];
+                const fullCur = e.currentTarget.innerText + blk.raw.slice(item.sliceEnd);
+
+                oldBlockTopsRef.current = snapshotVisibleBlocks();
+                newBlockIdRef.current = null;
+                suppressBlurRef.current = true;
+
+                if (prevBlk.type === 'paragraph') {
+                  const joinOffset = prevBlk.raw.length;
+                  chBlocks[bIdx - 1] = { ...prevBlk, raw: prevBlk.raw + fullCur };
+                  chBlocks.splice(bIdx, 1);
+                  pendingFocusRef.current = { chapterId: item.chapterId, blockId: prevBlk.id, offset: joinOffset };
+                } else if (prevBlk.type === 'scene-break') {
+                  chBlocks.splice(bIdx - 1, 1);
+                  pendingFocusRef.current = { chapterId: item.chapterId, blockId: blk.id, offset: 0 };
+                }
+                onUpdateChapterBlocks(item.chapterId, chBlocks);
+              }
+            }
+          }}
+          onBlur={(e) => {
+            const editedText = e.currentTarget.innerText;
+            if (suppressBlurRef.current) return;
+            if (mode !== 'text') {
+              e.currentTarget.innerHTML = formatInlineCollapsed(item.raw, bodyPx);
+              return;
+            }
+            const chBlocks = [...(blocksMap[item.chapterId] ?? [])];
+            const bIdx = chBlocks.findIndex((b) => b.id === item.blockId);
+            if (bIdx < 0) {
+              e.currentTarget.innerHTML = formatInlineCollapsed(item.raw, bodyPx);
+              return;
+            }
+            const blk = chBlocks[bIdx];
+            const updated = blk.raw.slice(0, item.sliceStart) + editedText + blk.raw.slice(item.sliceEnd);
+            // 无论文字是否改动，失焦后都立即恢复行内加粗/脚注渲染，避免卡在原始 **...** 文本
+            e.currentTarget.innerHTML = formatInlineCollapsed(editedText, bodyPx);
+            if (updated === blk.raw) return;
+            if (updated.trim() === '') chBlocks.splice(bIdx, 1);
+            else chBlocks[bIdx] = { ...blk, raw: updated };
+            onUpdateChapterBlocks(item.chapterId, chBlocks);
+          }}
+          className={`prose-cn block-editable ${bodyFontClass}`}
+          style={{
+            fontSize: `${bodyPx}px`,
+            lineHeight: book.style.typography.leadingRatio,
+            textIndent: `${item.isContinuation ? 0 : book.style.typography.firstLineIndentEm}em`,
+            color: r.body.color,
+            fontWeight: r.body.fontWeight,
+            textAlign: r.body.align,
+            letterSpacing: r.body.trackingEm ? `${r.body.trackingEm}em` : undefined,
+          }}
+          dangerouslySetInnerHTML={{ __html: formatInlineCollapsed(item.raw, bodyPx) }}
+        />
+      </div>
+    );
+    });
 
     return (
       <>
         <div className="page-inner relative z-10 h-full">
           {book.style.headerFooter.showHeader && !pageObj.isChapterStart && (
             <div
-              className="absolute font-serif-sc pb-1 truncate"
+              className={`absolute ${headerFontClass} pb-1 truncate`}
               style={{
                 top: `${headY}px`,
                 left: `${boxL}px`,
                 right: `${boxR}px`,
                 fontSize: `${headPx}px`,
+                fontWeight: r.header.fontWeight,
+                letterSpacing: r.header.trackingEm ? `${r.header.trackingEm}em` : undefined,
                 color: r.header.color,
                 textAlign: isRight ? 'right' : 'left',
                 borderBottom: getHeaderBorder(),
@@ -1137,251 +1004,19 @@ export function BookSpreadCanvas({
             className="h-full flex flex-col justify-between"
             style={{ padding: `${boxT}px ${boxR}px ${boxB}px ${boxL}px` }}
           >
-            <div className="w-full">
-              {pageObj.items.map((item, idx) => {
-                const prev = idx > 0 ? pageObj.items[idx - 1] : null;
-                const showParaHandle = prev && prev.type === 'paragraph' && item.type === 'paragraph';
-
-                if (item.type === 'chapter-header') {
-                  return (
-                    <div
-                      key={item.blockId}
-                      style={{
-                        marginBottom: `${(5.5 * mm).toFixed(1)}px`,
-                        textAlign: r.chapterTitle.align === 'justify' ? 'left' : r.chapterTitle.align,
-                      }}
-                    >
-                      {item.number && (
-                        <div
-                          className={getFontCssClass(r.chapterNum.fontId, allFonts)}
-                          style={{
-                            fontSize: `${chNumPx}px`,
-                            color: r.chapterNum.color,
-                            fontWeight: r.chapterNum.fontWeight,
-                            letterSpacing: '0.24em',
-                          }}
-                        >
-                          {item.number}
-                        </div>
-                      )}
-                      <div
-                        className={`${titleFontClass} mt-0.5`}
-                        style={{
-                          fontSize: `${chTitlePx}px`,
-                          color: r.chapterTitle.color,
-                          fontWeight: r.chapterTitle.fontWeight,
-                          letterSpacing: '0.12em',
-                        }}
-                      >
-                        {item.title}
-                      </div>
-                      {book.isAnthology && item.author && (
-                        <div
-                          className="mt-1"
-                          style={{ fontSize: `${chAuthorPx}px`, color: r.chapterAuthor.color }}
-                        >
-                          文 / {item.author}
-                        </div>
-                      )}
-                    </div>
-                  );
-                }
-
-                if (item.type === 'section') {
-                  const secTopPx = idx === 0 ? 0 : +(18 * 0.352778 * mm).toFixed(1);
-                  const secBotPx = +(8.5 * 0.352778 * mm).toFixed(1);
-                  return (
-                    <div
-                      key={item.blockId}
-                      data-bid={item.blockId}
-                      className="flex items-baseline"
-                      style={{
-                        marginTop: `${secTopPx}px`,
-                        marginBottom: `${secBotPx}px`,
-                        justifyContent:
-                          r.sectionTitle.align === 'center'
-                            ? 'center'
-                            : r.sectionTitle.align === 'right'
-                              ? 'flex-end'
-                              : 'flex-start',
-                      }}
-                    >
-                      {item.number && (
-                        <span
-                          className={`${secNumClass} leading-none mr-2`}
-                          style={{
-                            fontSize: `${secNumPx}px`,
-                            color: r.sectionNum.color,
-                            fontWeight: r.sectionNum.fontWeight,
-                          }}
-                        >
-                          {item.number}
-                        </span>
-                      )}
-                      <span
-                        className={getFontCssClass(r.sectionTitle.fontId, allFonts)}
-                        style={{
-                          fontSize: `${secTitlePx}px`,
-                          color: r.sectionTitle.color,
-                          fontWeight: r.sectionTitle.fontWeight,
-                        }}
-                      >
-                        {item.title ?? item.raw}
-                      </span>
-                    </div>
-                  );
-                }
-
-                if (item.type === 'scene-break') {
-                  const sym = book.style.typography.sceneBreakSymbol;
-                  return (
-                    <div
-                      key={item.blockId}
-                      onPointerDown={(e) => startGapDrag(e, 'break')}
-                      className="v-gap-handle text-center"
-                      style={{ padding: `${gapPx}px 0` }}
-                    >
-                      <div className="gap-bar absolute inset-x-0 top-0 border-t border-dashed border-sky-500/80 pointer-events-none" />
-                      <div className="gap-bar absolute inset-x-0 bottom-0 border-b border-dashed border-sky-500/80 pointer-events-none" />
-                      <div className="gap-bar absolute right-0 top-1/2 -translate-y-1/2 text-[8px] font-mono text-sky-600 bg-white/95 px-1 rounded pointer-events-none">
-                        ↕ 转场 {effectiveBreakGap}pt
-                      </div>
-                      {sym === '' ? (
-                        <span className="inline-block opacity-40 text-[9px] font-mono text-sky-600">
-                          {showGuides || mode === 'spacing' ? '[ 纯空行转场 ]' : '\u00A0'}
-                        </span>
-                      ) : sym === '—' ? (
-                        <div
-                          className="mx-auto"
-                          style={{ width: `${(18 * mm).toFixed(1)}px`, height: '0.75px', background: `${book.style.typography.accentColor}aa` }}
-                        />
-                      ) : (
-                        <span style={{ fontSize: `${secTitlePx}px`, color: book.style.typography.accentColor, letterSpacing: '0.18em' }}>
-                          {sym}
-                        </span>
-                      )}
-                    </div>
-                  );
-                }
-
-                return (
-                  <div key={`${item.blockId}-${item.sliceStart}`}>
-                    {showParaHandle && (
-                      <div
-                        onPointerDown={(e) => startGapDrag(e, 'para')}
-                        className="v-gap-handle flex items-center justify-center"
-                        style={{ height: `${paraGapPx}px` }}
-                      >
-                        <div className="gap-bar w-full flex items-center gap-1 pointer-events-none">
-                          <div className="flex-1 border-t border-dashed border-sky-500/80" />
-                          <span className="text-[8px] font-mono text-sky-600 bg-white/95 px-1 rounded">
-                            ↕ 段距 {effectiveParaGap}pt
-                          </span>
-                          <div className="flex-1 border-t border-dashed border-sky-500/80" />
-                        </div>
-                      </div>
-                    )}
-                    <p
-                      data-bid={item.blockId}
-                      data-slice-start={item.sliceStart}
-                      contentEditable={mode === 'text'}
-                      suppressContentEditableWarning
-                      onFocus={(e) => {
-                        if (mode !== 'text') return;
-                        const chBlocks = blocksMap[item.chapterId] ?? [];
-                        const blk = chBlocks.find((b) => b.id === item.blockId);
-                        if (blk) e.currentTarget.textContent = blk.raw.slice(item.sliceStart, item.sliceEnd);
-                      }}
-                      onKeyDown={(e) => {
-                        if (mode !== 'text') return;
-                        const chBlocks = [...(blocksMap[item.chapterId] ?? [])];
-                        const bIdx = chBlocks.findIndex((b) => b.id === item.blockId);
-                        if (bIdx < 0) return;
-
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault();
-                          const sel = window.getSelection();
-                          const pos = sel && sel.rangeCount ? sel.getRangeAt(0).startOffset : (e.currentTarget.textContent ?? '').length;
-                          const edited = e.currentTarget.textContent ?? '';
-                          const blk = chBlocks[bIdx];
-                          const fullText = blk.raw.slice(0, item.sliceStart) + edited + blk.raw.slice(item.sliceEnd);
-                          const absPos = item.sliceStart + pos;
-                          const before = fullText.slice(0, absPos);
-                          const after = fullText.slice(absPos);
-                          const newId = `blk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-
-                          oldBlockTopsRef.current = snapshotVisibleBlocks();
-                          newBlockIdRef.current = newId;
-                          suppressBlurRef.current = true;
-
-                          if (before.trim() === '----' || before.trim() === '---') {
-                            chBlocks.splice(
-                              bIdx,
-                              1,
-                              { id: `sb-${Date.now()}`, type: 'scene-break', raw: '' },
-                              { id: newId, type: 'paragraph', raw: after },
-                            );
-                            onToast('已转换为场景转场符');
-                          } else {
-                            chBlocks[bIdx] = { ...blk, raw: before };
-                            chBlocks.splice(bIdx + 1, 0, { id: newId, type: 'paragraph', raw: after });
-                          }
-                          pendingFocusRef.current = { chapterId: item.chapterId, blockId: newId, offset: 0 };
-                          onUpdateChapterBlocks(item.chapterId, chBlocks);
-                          return;
-                        }
-
-                        if (e.key === 'Backspace') {
-                          const sel = window.getSelection();
-                          const atStart = sel && sel.isCollapsed && sel.rangeCount && sel.getRangeAt(0).startOffset === 0 && item.sliceStart === 0;
-                          if (atStart && bIdx > 0) {
-                            e.preventDefault();
-                            const prevBlk = chBlocks[bIdx - 1];
-                            const blk = chBlocks[bIdx];
-                            const fullCur = (e.currentTarget.textContent ?? '') + blk.raw.slice(item.sliceEnd);
-
-                            oldBlockTopsRef.current = snapshotVisibleBlocks();
-                            newBlockIdRef.current = null;
-                            suppressBlurRef.current = true;
-
-                            if (prevBlk.type === 'paragraph') {
-                              const joinOffset = prevBlk.raw.length;
-                              chBlocks[bIdx - 1] = { ...prevBlk, raw: prevBlk.raw + fullCur };
-                              chBlocks.splice(bIdx, 1);
-                              pendingFocusRef.current = { chapterId: item.chapterId, blockId: prevBlk.id, offset: joinOffset };
-                            } else if (prevBlk.type === 'scene-break') {
-                              chBlocks.splice(bIdx - 1, 1);
-                              pendingFocusRef.current = { chapterId: item.chapterId, blockId: blk.id, offset: 0 };
-                            }
-                            onUpdateChapterBlocks(item.chapterId, chBlocks);
-                          }
-                        }
-                      }}
-                      onBlur={(e) => {
-                        if (suppressBlurRef.current || mode !== 'text') return;
-                        const chBlocks = [...(blocksMap[item.chapterId] ?? [])];
-                        const bIdx = chBlocks.findIndex((b) => b.id === item.blockId);
-                        if (bIdx < 0) return;
-                        const blk = chBlocks[bIdx];
-                        const updated = blk.raw.slice(0, item.sliceStart) + (e.currentTarget.textContent ?? '') + blk.raw.slice(item.sliceEnd);
-                        if (updated.trim() === '') chBlocks.splice(bIdx, 1);
-                        else chBlocks[bIdx] = { ...blk, raw: updated };
-                        onUpdateChapterBlocks(item.chapterId, chBlocks);
-                      }}
-                      className={`prose-cn block-editable ${bodyFontClass}`}
-                      style={{
-                        fontSize: `${bodyPx}px`,
-                        lineHeight: book.style.typography.leadingRatio,
-                        textIndent: `${item.isContinuation ? 0 : book.style.typography.firstLineIndentEm}em`,
-                        color: r.body.color,
-                        fontWeight: r.body.fontWeight,
-                        textAlign: r.body.align,
-                      }}
-                      dangerouslySetInnerHTML={{ __html: formatInlineCollapsed(item.raw, bodyPx) }}
-                    />
+            <div className="min-h-0 w-full flex-1">
+              {pageObj.heading && renderItems([pageObj.heading])}
+              <div
+                className="grid items-start"
+                data-page-columns={grid.columns}
+                style={{ gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`, gap: 6 * mm }}
+              >
+                {Array.from({ length: grid.columns }, (_, index) => (
+                  <div key={index} className="flow-root min-w-0" data-page-column={index + 1}>
+                    {renderItems(pageObj.columns[index] ?? [])}
                   </div>
-                );
-              })}
+                ))}
+              </div>
             </div>
 
             {book.style.headerFooter.showFootnote && pageObj.hasFootnote && (
@@ -1391,7 +1026,7 @@ export function BookSpreadCanvas({
                   className={fnClass}
                   style={{ fontSize: `${footPx}px`, lineHeight: 1.45, color: r.footnote.color, fontWeight: r.footnote.fontWeight }}
                 >
-                  {fnMark} 页底脚注自动归集本页；切至「改文字」点进正文即可展开编辑 [^1]。
+                  {fnMark} {SAMPLE_FOOTNOTE}
                 </div>
               </div>
             )}
@@ -1399,12 +1034,14 @@ export function BookSpreadCanvas({
 
           {book.style.headerFooter.showPageNum && (
             <div
-              className="absolute font-mono"
+              className={`absolute ${pageNumFontClass}`}
               style={{
                 bottom: `${footY}px`,
                 left: `${boxL}px`,
                 right: `${boxR}px`,
                 fontSize: `${pageNumPx}px`,
+                fontWeight: r.pageNum.fontWeight,
+                letterSpacing: r.pageNum.trackingEm ? `${r.pageNum.trackingEm}em` : undefined,
                 color: r.pageNum.color,
                 textAlign: pNumAlign,
               }}
@@ -1423,7 +1060,7 @@ export function BookSpreadCanvas({
   const renderTocPage = () => {
     const fItem = +(3.4 * mm).toFixed(2);
     const fTiny = +(2.6 * mm).toFixed(2);
-    const boxL = +((grid.bleedMm + book.style.margins.insideMm) * mm).toFixed(2);
+    const boxL = +((insideBleedMm + book.style.margins.insideMm) * mm).toFixed(2);
     const boxR = +((grid.bleedMm + book.style.margins.outsideMm) * mm).toFixed(2);
     const boxT = +((grid.bleedMm + book.style.margins.topMm) * mm).toFixed(2);
     const boxB = +((grid.bleedMm + book.style.margins.bottomMm) * mm).toFixed(2);
@@ -1509,15 +1146,18 @@ export function BookSpreadCanvas({
     );
   };
 
-  const hasFront = book.style.toc.enabled;
-  const totalSpreads = Math.max(1, (hasFront ? 1 : 0) + Math.ceil(pages.length / 2));
+  const views = pageViews(book.style.toc, grid.foldPanels, singlePage);
+  const totalSpreads = views.viewCount(pages.length);
   const safeSpread = Math.min(spread, totalSpreads - 1);
-  const showingToc = hasFront && safeSpread === 0;
-  const bodyIdxL = hasFront ? (safeSpread - 1) * 2 : safeSpread * 2;
+  usePageTurn({ container: bookContainerRef, left: leftPageRef, right: rightPageRef }, pageTurnSignal, safeSpread, book.style, singlePage);
+  const showingToc = safeSpread < views.frontViews;
+  const singleBlank = singlePage && showingToc && safeSpread === 1;
+  const bodyIdxL = views.bodyIndex(safeSpread);
   const pageL = showingToc ? null : (pages[bodyIdxL] ?? null);
   const pageR = showingToc ? null : (pages[bodyIdxL + 1] ?? null);
 
-  const totalPhysicalPages = (hasFront ? (book.style.toc.versoBlank ? 2 : 1) : 0) + pages.length;
+  const totalPhysicalPages = views.frontPages + pages.length;
+  const pageAspect = `${grid.sheetWidthMm} / ${grid.sheetHeightMm}`;
 
   useEffect(() => {
     document.documentElement.style.setProperty('--book-caret', book.style.typography.accentColor);
@@ -1542,44 +1182,83 @@ export function BookSpreadCanvas({
           ‹
         </button>
 
-        <div
-          ref={bookContainerRef}
-          data-binding={book.style.paper.binding}
-          className={
-            singlePage
-              ? 'w-full max-w-[540px] book-spread rounded-[2px] single-mode'
-              : 'flex-1 grid grid-cols-1 md:grid-cols-2 book-spread rounded-[2px]'
-          }
-        >
+        {grid.isFold ? (
+          /* N 折页展开视图（2–6 折连续展开面 + 折痕虚线 + 正反面切换） */
           <div
-            ref={leftPageRef}
-            className={`page-sheet page-left aspect-[154/216] ${singlePage ? 'hidden' : ''}`}
-            style={{ background: book.style.paper.paperBgPreview }}
+            ref={bookContainerRef}
+            className="flex-1 grid book-spread rounded-[2px]"
+            style={{
+              gridTemplateColumns: `${grid.bleedMm}fr repeat(${grid.foldPanels}, minmax(0, ${grid.trimWidthMm}fr)) ${grid.bleedMm}fr`,
+              background: book.style.paper.paperBgPreview,
+            }}
           >
-            {showingToc ? (
-              <>
+            {Array.from({ length: grid.foldPanels }, (_, pIdx) => {
+              const pg = pages[bodyIdxL + pIdx] ?? null;
+              const isOddPanel = pIdx % 2 === 1;
+              return (
                 <div
-                  className="page-inner relative z-10 h-full flex items-center justify-center tracking-[0.25em] text-[#bcb7ae] font-serif-sc"
-                  style={{ fontSize: `${+(7.6 * 0.352778 * mm).toFixed(2)}px` }}
+                  key={pIdx}
+                  className="page-sheet relative"
+                  style={{
+                    aspectRatio: pageAspect,
+                    gridColumn: pIdx + 2,
+                    background: book.style.paper.paperBgPreview,
+                    boxShadow: isOddPanel ? 'inset 0 0 24px rgba(0,0,0,0.035)' : undefined,
+                  }}
                 >
-                  留白页
+                  {renderBodyPage(pg, true)}
+                  {pIdx > 0 && <div aria-hidden="true" className="absolute inset-y-0 left-0 border-l border-dashed border-stone-400/50 pointer-events-none" />}
+                  {pIdx > 0 && showGuides && (
+                    <span className="absolute top-1 left-1 text-[8px] font-mono text-amber-700 bg-amber-50/95 px-1 rounded-xs pointer-events-none z-30">
+                      折痕 {pIdx}
+                    </span>
+                  )}
                 </div>
-                {renderDecorNodes(1, 'front-toc')}
-                {renderGuides(false)}
-              </>
-            ) : (
-              renderBodyPage(pageL, false)
-            )}
+              );
+            })}
           </div>
-
+        ) : (
           <div
-            ref={rightPageRef}
-            className="page-sheet page-right aspect-[154/216]"
-            style={{ background: book.style.paper.paperBgPreview }}
+            ref={bookContainerRef}
+            data-binding={book.style.paper.binding}
+            className={
+              singlePage
+                ? 'w-full max-w-[540px] book-spread rounded-[2px] single-mode'
+                : 'flex-1 grid grid-cols-1 md:grid-cols-2 book-spread rounded-[2px]'
+            }
           >
-            {showingToc ? renderTocPage() : renderBodyPage(pageR ?? pageL, true)}
+            <div
+              ref={leftPageRef}
+              className={`page-sheet page-left ${singlePage ? 'hidden' : ''}`}
+              style={{ aspectRatio: pageAspect, background: book.style.paper.paperBgPreview }}
+            >
+              {singlePage ? null : showingToc ? (
+                <>
+                  <div
+                    className="page-inner relative z-10 h-full flex items-center justify-center tracking-[0.25em] text-[#bcb7ae] font-serif-sc"
+                    style={{ fontSize: `${+(7.6 * 0.352778 * mm).toFixed(2)}px` }}
+                  >
+                    {views.frontPages === 2 ? '留白页' : ''}
+                  </div>
+                  {renderDecorNodes(1, 'front-toc')}
+                  {renderGuides(false)}
+                </>
+              ) : (
+                renderBodyPage(pageL, false)
+              )}
+            </div>
+
+            <div
+              ref={rightPageRef}
+              className="page-sheet page-right"
+              style={{ aspectRatio: pageAspect, background: book.style.paper.paperBgPreview }}
+            >
+              {singleBlank ? <div className="grid h-full place-items-center text-stone-400">留白页</div>
+                : showingToc ? renderTocPage() : singlePage
+                  ? renderBodyPage(pageL, (pageL?.pageNumber ?? 1) % 2 === 1) : renderBodyPage(pageR, true)}
+            </div>
           </div>
-        </div>
+        )}
 
         <button
           onClick={() => onSpreadChange(safeSpread + 1, 'pointer')}
@@ -1598,7 +1277,7 @@ export function BookSpreadCanvas({
             <button
               key={i}
               onClick={() => onSpreadChange(i, 'pointer')}
-              aria-label={`第 ${i + 1} 组对页`}
+              aria-label={`第 ${i + 1} 组视图`}
               className={`h-2 rounded-full transition-all duration-200 ${
                 safeSpread === i ? 'w-5 bg-stone-900' : 'w-2 bg-stone-300 hover:bg-stone-400'
               }`}
@@ -1606,14 +1285,18 @@ export function BookSpreadCanvas({
           ))}
         </div>
         <span className="font-mono text-stone-900">
-          {showingToc
-            ? '第 1–2 页 · 目录'
-            : `第 ${pageL?.pageNumber ?? '—'}–${pageR?.pageNumber ?? '—'} 页 · ${pageL?.chapterTitle ?? pageR?.chapterTitle ?? ''}`}
+          {grid.isFold
+            ? `${grid.foldPanels} 折页 · 第 ${safeSpread + 1} 面（第 ${bodyIdxL + 1}–${Math.min(pages.length, bodyIdxL + grid.foldPanels)} 折）`
+            : showingToc
+              ? singleBlank ? '第 2 页 · 留白' : !singlePage && views.frontPages === 2 ? '第 1–2 页 · 目录' : '第 1 页 · 目录'
+              : `第 ${pageL?.pageNumber ?? '—'}${!singlePage && pageR ? '–' + pageR.pageNumber : ''} 页 · ${pageL?.chapterTitle ?? ''}`}
         </span>
         <span>·</span>
         <span>
-          {grid.trimWidthMm}×{grid.trimHeightMm}mm (+{grid.bleedMm}mm固定出血) · 版心 {grid.typeBoxWidthMm}mm · 约{' '}
-          {grid.charsPerLine} 字/行 · 共 {totalPhysicalPages} 页
+          {grid.isFold
+            ? `单折 ${grid.trimWidthMm}×${grid.trimHeightMm}mm`
+            : `${grid.trimWidthMm}×${grid.trimHeightMm}mm (+${grid.bleedMm}mm出血)`}
+          {' '}· {grid.columns === 2 ? '双栏' : '单栏'}版心 {grid.typeBoxWidthMm}mm · 约 {grid.charsPerLine} 字/行 · 共 {totalPhysicalPages} 页
         </span>
       </div>
     </div>

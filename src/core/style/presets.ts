@@ -168,6 +168,86 @@ export function createRouteModernStyle(): BookStyle {
   };
 }
 
+export function createEditorialSansStyle(): BookStyle {
+  const base = createStandardStyle();
+  return {
+    ...base,
+    templateId: 'editorial-sans',
+    paper: { ...base.paper, columns: 1, paperBgPreview: '#FFFFFF' },
+    margins: { ...base.margins, topMm: 20, bottomMm: 22, insideMm: 23, outsideMm: 16 },
+    typography: {
+      ...base.typography,
+      leadingRatio: 1.75,
+      paragraphGapPt: 6,
+      firstLineIndentEm: 0,
+      sceneBreakSymbol: '—',
+      accentColor: '#2c4c64',
+    },
+    headerFooter: {
+      ...base.headerFooter,
+      headerLineStyle: 'none',
+      pageNumPos: 'center',
+      pageNumFmt: 'dash',
+    },
+    toc: {
+      enabled: true,
+      versoBlank: true,
+      title: 'INDEX',
+      subtitle: 'EDITORIAL ISSUE',
+      style: 'modern-serif',
+    },
+    roles: {
+      ...base.roles,
+      chapterNum: { fontId: 'source-han-sans-sc', fontWeight: 700, fontSizePt: 8.5, color: '#2c4c64', align: 'left' },
+      chapterTitle: { fontId: 'source-han-sans-sc', fontWeight: 700, fontSizePt: 16, color: '#141414', align: 'left' },
+      chapterAuthor: { fontId: 'source-han-sans-sc', fontWeight: 400, fontSizePt: 8.5, color: '#666666', align: 'left' },
+      sectionNum: { fontId: 'source-han-sans-sc', fontWeight: 700, fontSizePt: 11, color: '#2c4c64', align: 'left' },
+      sectionTitle: { fontId: 'source-han-sans-sc', fontWeight: 600, fontSizePt: 11.5, color: '#1a1a1a', align: 'left' },
+      body: { fontId: 'source-han-sans-sc', fontWeight: 400, fontSizePt: 9, color: '#242424', align: 'justify' },
+      bodyStrong: { fontId: 'source-han-sans-sc', fontWeight: 700, fontSizePt: 9, color: '#2c4c64', align: 'justify' },
+    },
+  };
+}
+
+export function createDualColumnStyle(): BookStyle {
+  const base = createStandardStyle();
+  return {
+    ...base,
+    templateId: 'dual-column',
+    paper: { ...base.paper, size: 'b5', columns: 2, paperBgPreview: '#FBFBF9' },
+    margins: { ...base.margins, topMm: 22, bottomMm: 22, insideMm: 24, outsideMm: 18 },
+    typography: {
+      ...base.typography,
+      leadingRatio: 1.7,
+      paragraphGapPt: 2,
+      firstLineIndentEm: 2,
+      sceneBreakSymbol: '✦',
+      accentColor: '#4d5e48',
+    },
+    headerFooter: {
+      ...base.headerFooter,
+      headerLineStyle: 'double',
+      pageNumPos: 'outside',
+      pageNumFmt: 'pad',
+    },
+    toc: {
+      enabled: true,
+      versoBlank: true,
+      title: '目录',
+      subtitle: 'DUAL COLUMN',
+      style: 'standard',
+    },
+    roles: {
+      ...base.roles,
+      chapterNum: { fontId: 'cormorant-garamond', fontWeight: 600, fontSizePt: 10, color: '#4d5e48', align: 'center' },
+      chapterTitle: { fontId: 'source-han-serif-sc', fontWeight: 700, fontSizePt: 16, color: '#1b1b1b', align: 'center' },
+      sectionNum: { fontId: 'cormorant-garamond', fontWeight: 600, fontSizePt: 13, color: '#4d5e48', align: 'left' },
+      sectionTitle: { fontId: 'source-han-serif-sc', fontWeight: 600, fontSizePt: 10.5, color: '#1b1b1b', align: 'left' },
+      body: { fontId: 'source-han-serif-sc', fontWeight: 400, fontSizePt: 8.5, color: '#222222', align: 'justify' },
+    },
+  };
+}
+
 export function createBuiltinTemplates(): TemplateRecord[] {
   const now = Date.now();
   return [
@@ -225,6 +305,30 @@ export function createBuiltinTemplates(): TemplateRecord[] {
           scope: { masterClasses: ['chapter-opener', 'front-toc'] },
         },
       ],
+      requiredFontIds: ['source-han-serif-sc', 'cormorant-garamond'],
+    },
+    {
+      id: 'builtin-editorial-sans',
+      name: '极简杂志',
+      source: 'builtin',
+      favorite: false,
+      tags: ['A5', '黑体', '无缩进段距'],
+      createdAt: now,
+      updatedAt: now,
+      styleSnapshot: createEditorialSansStyle(),
+      decorLayers: [],
+      requiredFontIds: ['source-han-sans-sc'],
+    },
+    {
+      id: 'builtin-dual-column',
+      name: '双栏轻刊（B5 合志推荐）',
+      source: 'builtin',
+      favorite: false,
+      tags: ['B5', '双栏', '合志/访谈'],
+      createdAt: now,
+      updatedAt: now,
+      styleSnapshot: createDualColumnStyle(),
+      decorLayers: [],
       requiredFontIds: ['source-han-serif-sc', 'cormorant-garamond'],
     },
   ];
@@ -290,6 +394,9 @@ export function mergePartialTemplate(
 ): { style: BookStyle; decorLayers: DecorationLayer[] } {
   const nextStyle: BookStyle = structuredClone(currentStyle);
   const src = template.styleSnapshot;
+  if (slices.rolesAndFonts && slices.paperAndMargins && slices.headerFooterAndBreak) {
+    nextStyle.templateId = src.templateId;
+  }
 
   if (slices.paperAndMargins) {
     nextStyle.paper = structuredClone(src.paper);

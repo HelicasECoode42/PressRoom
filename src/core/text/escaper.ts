@@ -3,20 +3,21 @@
  * 确保任何颜文字、@ID、#标签、$价格、~语气词、方括号等永不破坏 Typst 语法树。
  */
 const TYPST_SPECIAL = /[\\#$@[\]*_<>~`]/g;
+export const SAMPLE_FOOTNOTE = '示例脚注';
 
 export function escapeTypstText(input: string): string {
   return input.replace(TYPST_SPECIAL, (ch) => `\\${ch}`);
 }
 
 /**
- * 将块内活预览行内标记（**加粗**、[^1] 脚注）安全编译为 Typst 标记，其余字符严格转义。
+ * 将块内活预览行内标记（**加粗**、*斜体*、==高亮==、~~删除线~~、[^1] 脚注）安全编译为 Typst 标记，其余字符严格转义。
  */
 export function renderInlineToTypst(
   raw: string,
-  opts?: { footnoteText?: string; strongColor?: string },
+  opts?: { footnoteText?: string; showFootnote?: boolean; strongColor?: string; strongFont?: string; strongWeight?: string; strongSizePt?: number },
 ): string {
   const tokens: string[] = [];
-  const regex = /(\*\*[^*]+\*\*|\[\^\d+\])/g;
+  const regex = /(\*\*[^*]+\*\*|==[^=]+==|~~[^~]+~~|\*[^*\n]+\*|\[\^\d+\]|…{2,}|—{2,})/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -26,15 +27,30 @@ export function renderInlineToTypst(
     }
     const token = match[0];
     if (token.startsWith('**') && token.endsWith('**')) {
-      const inner = escapeTypstText(token.slice(2, -2));
+      const inner = escapeTypstText(token.slice(2, -2)).replace(/…{2,}|—{2,}/g, '#box[$&]');
       if (opts?.strongColor) {
-        tokens.push(`#text(fill: rgb("${opts.strongColor}"), weight: "bold")[${inner}]`);
+        const font = opts.strongFont ? `, font: ${opts.strongFont}` : '';
+        const size = opts.strongSizePt === undefined ? '' : `, size: ${opts.strongSizePt}pt`;
+        tokens.push(`#text(fill: rgb("${opts.strongColor}"), weight: "${opts.strongWeight ?? 'bold'}"${font}${size})[${inner}]`);
       } else {
         tokens.push(`*${inner}*`);
       }
+    } else if (token.startsWith('==') && token.endsWith('==')) {
+      const inner = escapeTypstText(token.slice(2, -2)).replace(/…{2,}|—{2,}/g, '#box[$&]');
+      tokens.push(`#highlight(fill: rgb("#fef08a"))[${inner}]`);
+    } else if (token.startsWith('~~') && token.endsWith('~~')) {
+      const inner = escapeTypstText(token.slice(2, -2)).replace(/…{2,}|—{2,}/g, '#box[$&]');
+      tokens.push(`#strike[${inner}]`);
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      const inner = escapeTypstText(token.slice(1, -1)).replace(/…{2,}|—{2,}/g, '#box[$&]');
+      tokens.push(`#emph[${inner}]`);
     } else if (token.startsWith('[^')) {
-      const note = escapeTypstText(opts?.footnoteText ?? '注：此处为脚注内容');
-      tokens.push(`#footnote[${note}]`);
+      if (opts?.showFootnote !== false) {
+        const note = escapeTypstText(opts?.footnoteText ?? SAMPLE_FOOTNOTE);
+        tokens.push(`#footnote[${note}]`);
+      }
+    } else {
+      tokens.push(`#box[${token}]`);
     }
     lastIndex = match.index + token.length;
   }

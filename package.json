@@ -8,8 +8,13 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "typecheck": "tsc -b",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:e2e": "python scripts/test_layout_e2e.py"
+  },
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
   },
   "dependencies": {
     "@myriaddreamin/typst-ts-renderer": "^0.7.0-rc2",
@@ -22,7 +27,7 @@
     "mammoth": "^1.9.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "zod": "^3.24.4",
+    "zod": "^4.6.7",
     "zustand": "^5.0.4"
   },
   "devDependencies": {
@@ -33,6 +38,6 @@
     "tailwindcss": "^4.1.7",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
-    "vitest": "^3.1.3"
+    "vitest": "^5.1.2"
   }
 }

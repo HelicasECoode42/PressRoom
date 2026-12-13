@@ -1,7 +1,9 @@
 import { calculateGridMetrics } from '../grid/gridCalculator';
+import { chapterAuthor } from '../text/chapterAuthor';
 import { BUILTIN_FONTS } from '../style/presets';
-import type { BookProject, ContentBlock, DecorationLayer, PageMasterClass } from '../schema/types';
+import type { BookProject, ContentBlock, DecorationLayer, PageScopeRule } from '../schema/types';
 import { escapeTypstText, renderInlineToTypst } from '../text/escaper';
+import { sanitizeDecorLayers, sanitizeStyle } from '../schema/sanitize';
 
 const CJK_FALLBACK_CHAIN = [
   'Noto Serif CJK SC',
@@ -11,17 +13,49 @@ const CJK_FALLBACK_CHAIN = [
   'SimSun',
 ];
 
+const BUILTIN_FONT_ALIASES: Record<string, string[]> = {
+  'source-han-serif-sc': ['Source Han Serif SC', 'Noto Serif CJK SC'],
+  'source-han-sans-sc': ['Source Han Sans SC', 'Noto Sans CJK SC', 'Noto Sans SC'],
+  'lxgw-wenkai': ['LXGW WenKai', 'LXGW WenKai Screen'],
+  'zhuque-fangsong': ['Zhuque Fangsong', 'STFangsong', 'FangSong'],
+  'cormorant-garamond': ['Cormorant Garamond', 'EB Garamond'],
+};
+
 function escapeTypstString(input: string): string {
   return input.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
 function resolveFontTuple(fontId: string, customFontNames?: Record<string, string>): string {
-  const primary =
-    (customFontNames && customFontNames[fontId]) ||
-    BUILTIN_FONTS.find((f) => f.id === fontId)?.typstFamily ||
-    'Noto Serif CJK SC';
-  const ordered = [primary, ...CJK_FALLBACK_CHAIN.filter((f) => f !== primary)];
-  return `(${ordered.map((f) => `"${f}"`).join(', ')})`;
+  const custom = customFontNames?.[fontId];
+  const aliases = BUILTIN_FONT_ALIASES[fontId];
+  const builtinPrimary = BUILTIN_FONTS.find((f) => f.id === fontId)?.typstFamily;
+  const candidates = [
+    ...(custom ? [custom] : []),
+    ...(aliases ?? (builtinPrimary ? [builtinPrimary] : [])),
+    ...CJK_FALLBACK_CHAIN,
+  ];
+  const seen = new Set<string>();
+  const ordered = candidates.filter((f) => {
+    if (seen.has(f)) return false;
+    seen.add(f);
+    return true;
+  });
+  return `(${ordered.map((f) => `"${escapeTypstString(f)}"`).join(', ')})`;
+}
+
+function mapTypstAlign(align: string): 'left' | 'center' | 'right' {
+  if (align === 'center' || align === 'right') return align;
+  return 'left';
+}
+
+function formatTrackingArg(trackingEm: number | undefined, defaultEm?: number): string {
+  const val = trackingEm !== undefined ? trackingEm : defaultEm;
+  return val !== undefined && val !== 0 ? `, tracking: ${+val.toFixed(3)}em` : '';
+}
+
+function wrapOffset(expr: string, offsetMm?: { dx: number; dy: number }): string {
+  if (!offsetMm || (offsetMm.dx === 0 && offsetMm.dy === 0)) return expr;
+  return `move(dx: ${+offsetMm.dx.toFixed(2)}mm, dy: ${+offsetMm.dy.toFixed(2)}mm, ${expr})`;
 }
 
 function hexToRgbaTypst(hex: string, alpha: number): string {
@@ -41,18 +75,30 @@ function mapTypstWeight(w: number): string {
   return 'regular';
 }
 
-function buildScopeConditionTypst(masterClasses: PageMasterClass[], isFrontPage: boolean): string {
-  if (masterClasses.length === 0) return 'false';
-  if (isFrontPage) {
-    return masterClasses.includes('front-toc') ? 'true' : 'false';
-  }
+function buildScopeConditionTypst(scope: PageScopeRule, isFrontPage: boolean): string {
+  const { masterClasses } = scope;
   const parts: string[] = [];
-  if (masterClasses.includes('chapter-opener')) parts.push('is-opener');
-  if (masterClasses.includes('body-even')) parts.push('(not is-opener and calc.even(p))');
-  if (masterClasses.includes('body-odd')) parts.push('(not is-opener and calc.odd(p))');
-  if (masterClasses.includes('special-page')) parts.push('false');
-  if (masterClasses.includes('back-matter')) parts.push('false');
-  return parts.length > 0 ? `(${parts.join(' or ')})` : 'false';
+  if (isFrontPage) {
+    if (masterClasses.includes('front-toc')) parts.push('true');
+  } else {
+    if (masterClasses.includes('chapter-opener')) parts.push('(is-opener and not is-special and not is-back)');
+    if (masterClasses.includes('body-even')) parts.push('(not is-opener and not is-back and calc.even(p))');
+    if (masterClasses.includes('body-odd')) parts.push('(not is-opener and not is-back and calc.odd(p))');
+    if (masterClasses.includes('special-page')) parts.push('is-special');
+    if (masterClasses.includes('back-matter')) parts.push('is-back');
+  }
+  const tuple = (values: string[]) => `(${values.map((value) => `"${escapeTypstString(value)}"`).join(', ')},)`;
+  let match = parts.length ? `(${parts.join(' or ')})` : 'false';
+  if (!isFrontPage && scope.chapterIds?.length) {
+    match += ` and (chapter == none or ${tuple(scope.chapterIds)}.contains(chapter.value.id))`;
+  }
+  if (scope.customTags?.length) {
+    match = isFrontPage ? 'false' :
+      `(${match}) and chapter != none and ${tuple(scope.customTags)}.any(tag => chapter.value.tags.contains(tag))`;
+  }
+  if (scope.includePages?.length) match = `((${scope.includePages.join(', ')},).contains(p) or (${match}))`;
+  if (scope.excludePages?.length) match = `not (${scope.excludePages.join(', ')},).contains(p) and (${match})`;
+  return match;
 }
 
 function buildDecorPlaceTypst(
@@ -69,20 +115,23 @@ function buildDecorPlaceTypst(
 
   let inner = '';
   const mappedPath = decorFileMap?.[layer.id];
-  if (mappedPath) {
-    inner = `image("${mappedPath}", width: ${sizeMm}mm)`;
+  // 装饰图路径会被写进 image("...")，只接受我们自己生成的相对路径，避免未转义字符串闭合引号
+  const safeMappedPath = mappedPath && /^decor\/[A-Za-z0-9._-]+$/.test(mappedPath) ? mappedPath : null;
+  if (safeMappedPath) {
+    inner = `image("${safeMappedPath}", width: ${sizeMm}mm)`;
   } else if (layer.assetId === 'builtin:route-badge') {
     const strokeClr = hexToRgbaTypst(accentColor, layer.opacity);
+    const badgeW = Math.max(15, +(sizeMm * 1.4).toFixed(1));
     const fsPt = Math.max(6.5, +(sizeMm * 0.42).toFixed(1));
-    inner = `box(stroke: 0.6pt + ${strokeClr}, inset: (x: 4pt, y: 2pt), radius: 1.5pt, fill: rgb(250, 249, 246, 80%))[#text(size: ${fsPt}pt, fill: ${strokeClr}, tracking: 0.14em)[● STA.01]]`;
+    inner = `box(width: ${badgeW}mm, stroke: 0.6pt + ${strokeClr}, inset: (x: 4pt, y: 2pt), radius: 1.5pt, fill: rgb(250, 249, 246, 85%))[#text(size: ${fsPt}pt, fill: ${strokeClr}, tracking: 0.18em)[● STA.01]]`;
   } else {
-    const strokeClr = hexToRgbaTypst(accentColor, layer.opacity);
-    const rOuter = +(sizeMm * 0.42).toFixed(2);
-    const rInner = +(sizeMm * 0.12).toFixed(2);
-    inner = `box(width: ${sizeMm}mm, height: ${sizeMm}mm)[#place(center + horizon, circle(radius: ${rOuter}mm, stroke: 0.55pt + ${strokeClr})) #place(center + horizon, circle(radius: ${rInner}mm, stroke: 0.55pt + ${strokeClr}))]`;
+    // 与预览画布完全一致的四角星 + 中心圆矢量装饰
+    const alpha = +Math.max(0.02, Math.min(1, layer.opacity)).toFixed(2);
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' fill='none' opacity='${alpha}'><path d='M4 24C14 24 24 14 24 4C24 14 34 24 44 24C34 24 24 34 24 44C24 34 14 24 4 24Z' stroke='${accentColor}' stroke-width='1'/><circle cx='24' cy='24' r='3.5' stroke='${accentColor}' stroke-width='1'/></svg>`;
+    inner = `image(bytes("${escapeTypstString(svg)}"), format: "svg", width: ${sizeMm}mm, height: ${sizeMm}mm)`;
   }
 
-  const body = rot !== 0 ? `rotate(${rot}deg, reflow: false, ${inner})` : inner;
+  const body = rot !== 0 ? `rotate(${rot}deg, origin: center + horizon, reflow: false, ${inner})` : inner;
   return `place(top + left, dx: ${dx}mm, dy: ${dy}mm, ${body})`;
 }
 
@@ -92,8 +141,10 @@ export interface GenerateTypstOptions {
   includeBleed?: boolean;
   /** 用户本地上传字体 ID -> 实际字体族名映射 */
   customFontNames?: Record<string, string>;
-  /** 装饰图层 ID -> Typst 虚拟文件路径（如 /decor/layer-1.png） */
+  /** 装饰图层 ID -> Typst 虚拟文件路径（如 decor/layer-1.png） */
   decorFileMap?: Record<string, string>;
+  /** 正文插图块 ID -> Typst 虚拟文件路径（如 images/blk-1.png） */
+  blockImageMap?: Record<string, string>;
 }
 
 /**
@@ -107,14 +158,19 @@ export function generateTypstSource(
   chapterBlocksMap: Record<string, ContentBlock[]>,
   options: GenerateTypstOptions = {},
 ): string {
-  const { style, meta } = project;
+  // 样式来自模板/旧库，进 Typst 之前统一归一：颜色只允许 #hex，数值有上下界，枚举不会拼出奇怪代码
+  const style = sanitizeStyle(project.style);
+  const meta = project.meta;
+  const decorLayers = sanitizeDecorLayers(project.decorLayers);
   const grid = calculateGridMetrics(style);
   const bleed = options.includeBleed ? style.paper.bleedMm : 0;
-  // 骑马钉中缝不裁切，无内侧出血；胶装 / 锁线四周保留 3mm 出血
+  // 骑马钉中缝不裁切，无内侧出血；N 折页按展开整张大纸输出 + 四周出血；胶装 / 锁线四周保留 3mm 出血
   const insideBleed = style.paper.binding === 'saddle-stitch' ? 0 : bleed;
 
   const bodyFontTuple = resolveFontTuple(style.roles.body.fontId, options.customFontNames);
   const titleFontTuple = resolveFontTuple(style.roles.chapterTitle.fontId, options.customFontNames);
+  const authorFontTuple = resolveFontTuple(style.roles.chapterAuthor.fontId, options.customFontNames);
+  const strongFontTuple = resolveFontTuple(style.roles.bodyStrong.fontId, options.customFontNames);
   const chNumFontTuple = resolveFontTuple(style.roles.chapterNum.fontId, options.customFontNames);
   const secNumFontTuple = resolveFontTuple(style.roles.sectionNum.fontId, options.customFontNames);
   const secTitleFontTuple = resolveFontTuple(style.roles.sectionTitle.fontId, options.customFontNames);
@@ -126,12 +182,15 @@ export function generateTypstSource(
   const leadingPt = +(style.roles.body.fontSizePt * (style.typography.leadingRatio - 1)).toFixed(2);
   const parSpacingPt = +(leadingPt + style.typography.paragraphGapPt).toFixed(2);
 
-  const pageWidth = +(grid.trimWidthMm + bleed + insideBleed).toFixed(2);
+  const pageWidth = grid.isFold
+    ? +((style.paper.foldSheetMm?.width ?? 297) + bleed * 2).toFixed(2)
+    : +(grid.trimWidthMm + bleed + insideBleed).toFixed(2);
   const pageHeight = +(grid.trimHeightMm + bleed * 2).toFixed(2);
   const marginTop = +(style.margins.topMm + bleed).toFixed(2);
   const marginBottom = +(style.margins.bottomMm + bleed).toFixed(2);
-  const marginInside = +(style.margins.insideMm + insideBleed).toFixed(2);
+  const marginInside = +(style.margins.insideMm + (grid.isFold ? bleed : insideBleed)).toFixed(2);
   const marginOutside = +(style.margins.outsideMm + bleed).toFixed(2);
+  const typstColumns = grid.isFold ? grid.foldPanels : grid.columns;
 
   // 页眉底线表达式（每条调用自带 #，用于 Typst markup 块内）
   const headerLineExpr = (() => {
@@ -155,13 +214,13 @@ export function generateTypstSource(
     return `[#str(p)]`;
   })();
 
-  // 装饰图层（正文页 background / foreground）
-  const visibleLayers = project.decorLayers.filter((l) => l.visible);
+  // 装饰图层（正文页 background / foreground），按 zIndex 升序排列确保层级与预览一致
+  const visibleLayers = decorLayers.filter((l) => l.visible).sort((a, b) => a.zIndex - b.zIndex);
   const buildLayerBlock = (zLayer: 'underlay' | 'overlay', isFront: boolean): string => {
     const subset = visibleLayers.filter((l) => l.zLayer === zLayer);
     if (subset.length === 0) return 'none';
     const items = subset.map((layer) => {
-      const cond = buildScopeConditionTypst(layer.scope.masterClasses, isFront);
+      const cond = buildScopeConditionTypst(layer.scope, isFront);
       const placed = buildDecorPlaceTypst(
         layer,
         pageWidth,
@@ -171,7 +230,15 @@ export function generateTypstSource(
       );
       return `if ${cond} { ${placed} }`;
     });
-    return `context { let p = here().page(); let is-opener = query(<ch-opener>).any(m => m.location().page() == p); ${items.join('; ')} }`;
+    return isFront ? `context { let p = here().page(); ${items.join('; ')} }` : `context {
+      let p = here().page()
+      let starts = query(<ch-opener>).filter(m => m.location().page() <= p)
+      let chapter = if starts.len() == 0 { none } else { starts.last() }
+      let is-opener = chapter != none and chapter.location().page() == p
+      let is-back = chapter != none and chapter.value.kind == "afterword"
+      let is-special = is-opener and chapter.value.kind == "interlude"
+      ${items.join('; ')}
+    }`;
   };
 
   const bodyBg = buildLayerBlock('underlay', false);
@@ -192,7 +259,7 @@ export function generateTypstSource(
     if (sym === '—') {
       return `align(center, line(length: 18mm, stroke: 0.6pt + rgb("${style.typography.accentColor}")))`;
     }
-    return `align(center)[#text(fill: rgb("${style.typography.accentColor}"), size: ${style.roles.sectionTitle.fontSizePt}pt, tracking: 0.18em)[${escapeTypstText(sym)}]]`;
+    return `align(center)[#text(font: ${secTitleFontTuple}, fill: rgb("${style.typography.accentColor}"), size: ${style.roles.sectionTitle.fontSizePt}pt, tracking: 0.18em)[${escapeTypstText(sym)}]]`;
   })();
 
   const lines: string[] = [
@@ -203,6 +270,7 @@ export function generateTypstSource(
     `  size: ${style.roles.body.fontSizePt}pt,`,
     `  weight: "${mapTypstWeight(style.roles.body.fontWeight)}",`,
     `  fill: rgb("${style.roles.body.color}"),`,
+    ...(style.roles.body.trackingEm ? [`  tracking: ${+style.roles.body.trackingEm.toFixed(3)}em,`] : []),
     `  lang: "zh",`,
     `  region: "CN",`,
     `  top-edge: 0.8em,`,
@@ -223,7 +291,7 @@ export function generateTypstSource(
     `  clearance: 8pt,`,
     `  gap: 4pt,`,
     `)`,
-    `#show footnote.entry: it => text(font: ${footnoteFontTuple}, size: ${style.roles.footnote.fontSizePt}pt, fill: rgb("${style.roles.footnote.color}"))[#it]`,
+    `#show footnote.entry: it => align(${mapTypstAlign(style.roles.footnote.align)})[#text(font: ${footnoteFontTuple}, size: ${style.roles.footnote.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.footnote.fontWeight)}", fill: rgb("${style.roles.footnote.color}")${formatTrackingArg(style.roles.footnote.trackingEm)})[#it]]`,
     style.headerFooter.footnoteStyle === 'circled'
       ? `#set footnote(numbering: "①")`
       : `#set footnote(numbering: "[1]")`,
@@ -232,7 +300,8 @@ export function generateTypstSource(
     `  width: ${pageWidth}mm,`,
     `  height: ${pageHeight}mm,`,
     `  binding: left,`,
-    `  margin: (top: ${marginTop}mm, bottom: ${marginBottom}mm, inside: ${marginInside}mm, outside: ${marginOutside}mm),`,
+    typstColumns > 1 ? `  columns: ${typstColumns},` : '',
+    `  margin: (top: ${marginTop}mm, bottom: ${marginBottom}mm, ${grid.isFold || !style.margins.mirrorOddEven ? 'left' : 'inside'}: ${marginInside}mm, ${grid.isFold || !style.margins.mirrorOddEven ? 'right' : 'outside'}: ${marginOutside}mm),`,
     `  background: ${bodyBg},`,
     `  foreground: ${bodyFg},`,
     `  header-ascent: 42%,`,
@@ -241,8 +310,8 @@ export function generateTypstSource(
     `    let p = here().page()`,
     `    let is-opener = query(<ch-opener>).any(m => m.location().page() == p)`,
     `    if ${style.headerFooter.showHeader ? 'true' : 'false'} and not is-opener {`,
-    `      set text(font: ${headerFontTuple}, size: ${style.roles.header.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.header.fontWeight)}", fill: rgb("${style.roles.header.color}"))`,
-    `      let prev-chs = query(<ch-title>.before(here()))`,
+    `      set text(font: ${headerFontTuple}, size: ${style.roles.header.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.header.fontWeight)}", fill: rgb("${style.roles.header.color}")${formatTrackingArg(style.roles.header.trackingEm)})`,
+    `      let prev-chs = query(selector(<ch-title>).before(here()))`,
     `      let cur-ch = if prev-chs.len() > 0 { prev-chs.last().value } else { "${escapeTypstString(meta.title)}" }`,
     `      let odd-txt = ${style.headerFooter.headerOddMode === 'custom' && style.headerFooter.headerOddCustom ? `"${escapeTypstString(style.headerFooter.headerOddCustom)}"` : 'cur-ch'}`,
     `      let even-txt = "${escapeTypstString(style.headerFooter.headerEven || meta.title)}"`,
@@ -255,7 +324,7 @@ export function generateTypstSource(
     `  },`,
     `  footer: context {`,
     `    if ${style.headerFooter.showPageNum ? 'true' : 'false'} {`,
-    `      set text(font: ${pageNumFontTuple}, size: ${style.roles.pageNum.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.pageNum.fontWeight)}", fill: rgb("${style.roles.pageNum.color}"))`,
+    `      set text(font: ${pageNumFontTuple}, size: ${style.roles.pageNum.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.pageNum.fontWeight)}", fill: rgb("${style.roles.pageNum.color}")${formatTrackingArg(style.roles.pageNum.trackingEm)})`,
     `      let p = here().page()`,
     `      let pos = "${style.headerFooter.pageNumPos}"`,
     `      let al = if pos == "center" { center } else if pos == "inside" { if calc.odd(p) { left } else { right } } else { if calc.odd(p) { right } else { left } }`,
@@ -264,26 +333,27 @@ export function generateTypstSource(
     `  },`,
     `)`,
     ``,
+    typstColumns > 1 ? `#set columns(gutter: ${grid.isFold ? style.margins.insideMm + style.margins.outsideMm : 6}mm)` : '',
     `#let scene-break() = block(above: ${style.typography.sceneBreakGapPt}pt, below: ${style.typography.sceneBreakGapPt}pt, sticky: false, width: 100%)[`,
     `  #${sceneBreakBody}`,
     `]`,
     ``,
   ];
 
-  // 目录页（无页眉页脚，支持素净小说与现代路线志两套视觉风格）
-  if (style.toc.enabled) {
+  // 目录页（N 折页模式下跳过独立书册目录页）
+  if (style.toc.enabled && !grid.isFold) {
     lines.push(
-      `#page(header: none, footer: none, background: ${frontBg}, foreground: ${frontFg})[`,
+      `#page(columns: 1, header: none, footer: none, background: ${frontBg}, foreground: ${frontFg})[`,
       `  #set par(first-line-indent: 0em)`,
       style.toc.style === 'modern-serif'
         ? [
             `  #v(8mm)`,
-            `  #text(font: ${titleFontTuple}, size: 28pt, style: "italic", fill: rgb("${style.typography.accentColor}"))[${escapeTypstText(style.toc.title)}]`,
+            `  #text(font: ${titleFontTuple}, size: 28pt, weight: "${mapTypstWeight(style.roles.chapterTitle.fontWeight)}", style: "italic", fill: rgb("${style.typography.accentColor}"))[${escapeTypstText(style.toc.title)}]`,
             `  #v(3mm)`,
             `  #grid(columns: (auto, 1fr, auto, auto), gutter: 5pt, align: horizon,`,
             `    circle(radius: 1.1mm, stroke: 0.7pt + rgb("${style.typography.accentColor}")),`,
             `    line(length: 100%, stroke: (paint: rgb("${style.typography.accentColor}"), thickness: 0.55pt, dash: (2.8pt, 2.2pt))),`,
-            `    text(size: 7.5pt, fill: luma(50%), tracking: 0.2em)[${escapeTypstText(style.toc.subtitle)}],`,
+            `    text(font: ${headerFontTuple}, size: 7.5pt, fill: luma(50%), tracking: 0.2em)[${escapeTypstText(style.toc.subtitle)}],`,
             `    circle(radius: 1.1mm, fill: rgb("${style.typography.accentColor}")),`,
             `  )`,
             `  #v(10mm)`,
@@ -291,9 +361,9 @@ export function generateTypstSource(
         : [
             `  #v(10mm)`,
             `  #align(center)[`,
-            `    #text(font: ${titleFontTuple}, size: 15pt, weight: "semibold", tracking: 0.45em, fill: rgb("${style.typography.accentColor}"))[${escapeTypstText(style.toc.title)}]`,
+            `    #text(font: ${titleFontTuple}, size: 15pt, weight: "${mapTypstWeight(style.roles.chapterTitle.fontWeight)}", tracking: 0.45em, fill: rgb("${style.typography.accentColor}"))[${escapeTypstText(style.toc.title)}]`,
             `    #v(2mm)`,
-            `    #text(size: 7.5pt, fill: luma(58%), tracking: 0.25em)[${escapeTypstText(style.toc.subtitle)}]`,
+            `    #text(font: ${headerFontTuple}, size: 7.5pt, fill: luma(58%), tracking: 0.25em)[${escapeTypstText(style.toc.subtitle)}]`,
             `  ]`,
             `  #v(12mm)`,
           ].join('\n'),
@@ -307,10 +377,10 @@ export function generateTypstSource(
       `        columns: (auto, auto, 1fr, auto),`,
       `        column-gutter: 6pt,`,
       `        align: (left + horizon, left + horizon, horizon, right + horizon),`,
-      `        text(font: ${chNumFontTuple}, size: 9pt, fill: rgb("${style.typography.accentColor}"))[#info.num],`,
-      `        text(font: ${bodyFontTuple}, size: 10pt, fill: rgb("${style.roles.body.color}"))[#info.title #if info.author != "" { text(size: 8pt, fill: luma(52%))[ · #info.author] }],`,
+      `        text(font: ${chNumFontTuple}, size: 9pt, weight: "${mapTypstWeight(style.roles.chapterNum.fontWeight)}", fill: rgb("${style.typography.accentColor}"))[#info.num],`,
+      `        text(font: ${bodyFontTuple}, size: 10pt, weight: "${mapTypstWeight(style.roles.body.fontWeight)}", fill: rgb("${style.roles.body.color}"))[#info.title #if info.author != "" { text(font: ${authorFontTuple}, size: 8pt, fill: luma(52%))[ · #info.author] }],`,
       `        line(length: 100%, stroke: (paint: luma(76%), thickness: 0.5pt, dash: (0.6pt, 3.2pt))),`,
-      `        text(size: 9pt, fill: luma(45%))[#pg-str],`,
+      `        text(font: ${pageNumFontTuple}, size: 9pt, weight: "${mapTypstWeight(style.roles.pageNum.fontWeight)}", fill: luma(45%))[#pg-str],`,
       `      )))`,
       `    }`,
       `  }`,
@@ -321,68 +391,125 @@ export function generateTypstSource(
     }
   }
 
-  // 正文章节
+  // 正文章节（不发全局 #set align，避免正文对齐污染章标题/小节/引文等独立角色）
+  const bodyAlign = mapTypstAlign(style.roles.body.align);
+  const chNumAlign = mapTypstAlign(style.roles.chapterNum.align);
+  const chTitleAlign = mapTypstAlign(style.roles.chapterTitle.align);
+  const chAuthorAlign = mapTypstAlign(style.roles.chapterAuthor.align);
+  const sectionAlign = mapTypstAlign(style.roles.sectionTitle.align);
+  const quoteAlign = mapTypstAlign(style.roles.quote.align);
+
   for (let idx = 0; idx < project.chapterOrder.length; idx++) {
     const chId = project.chapterOrder[idx];
     const ch = project.chapters[chId];
     if (!ch) continue;
     const blocks = chapterBlocksMap[chId] ?? [];
 
-    if (idx > 0) lines.push(`#pagebreak(weak: true)`);
+    if (idx > 0) lines.push(grid.isFold ? '#colbreak(weak: true)' : '#pagebreak(weak: true)');
 
     const chNumEsc = escapeTypstText(ch.number || '');
     const chTitleEsc = escapeTypstText(ch.title);
-    const chAuthorEsc = project.isAnthology && ch.author ? escapeTypstText(ch.author) : '';
+    const chSubtitleEsc = ch.subtitle ? escapeTypstText(ch.subtitle) : '';
+    const author = chapterAuthor(project, ch);
+    const chAuthorEsc = escapeTypstText(author);
     const chNumStr = escapeTypstString(ch.number || '');
     const chTitleStr = escapeTypstString(ch.title);
-    const chAuthorStr = project.isAnthology && ch.author ? escapeTypstString(ch.author) : '';
-    const chAlign = style.roles.chapterTitle.align === 'justify' ? 'left' : style.roles.chapterTitle.align;
+    const chAuthorStr = project.isAnthology ? escapeTypstString(author) : '';
+
+    const openerDecor = (() => {
+      if (style.templateId === 'route-modern') {
+        return `  #v(4pt)\n  #box(width: 68%)[#grid(columns: (auto, 1fr, auto), gutter: 4pt, align: horizon, circle(radius: 1mm, stroke: 0.65pt + rgb("${style.typography.accentColor}")), line(length: 100%, stroke: (paint: rgb("${style.typography.accentColor}"), thickness: 0.65pt, dash: (2.6pt, 2pt))), circle(radius: 1mm, fill: rgb("${style.typography.accentColor}")))]`;
+      }
+      if (style.templateId === 'dual-column') {
+        return `  #v(4pt)\n  #align(center)[#stack(dir: ttb, spacing: 1.5pt, line(length: 24mm, stroke: 0.8pt + rgb("${style.typography.accentColor}")), line(length: 24mm, stroke: 0.45pt + rgb("${style.typography.accentColor}")))]`;
+      }
+      return '';
+    })();
 
     lines.push(
       `#metadata((num: "${chNumStr}", title: "${chTitleStr}", author: "${chAuthorStr}")) <ch-entry>`,
       `#metadata("${chTitleStr}") <ch-title>`,
-      `#metadata(true) <ch-opener>`,
-      `#block(above: 6mm, below: 7mm, width: 100%, sticky: true)[`,
+      `#metadata((kind: "${ch.kind}", id: "${escapeTypstString(chId)}", tags: (${ch.tags.map((tag) => `"${escapeTypstString(tag)}",`).join(' ')}))) <ch-opener>`,
+      `#block(above: 0mm, below: 5.5mm, width: 100%, sticky: true)[`,
       `  #set par(first-line-indent: 0em)`,
-      `  #align(${chAlign})[`,
+      style.templateId === 'editorial-sans'
+        ? `  #align(${chTitleAlign})[#rect(width: 10mm, height: 0.7mm, fill: rgb("${style.typography.accentColor}"))]\n  #v(2mm)`
+        : '',
       ch.number
-        ? `    #text(font: ${chNumFontTuple}, size: ${style.roles.chapterNum.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.chapterNum.fontWeight)}", fill: rgb("${style.roles.chapterNum.color}"), tracking: 0.22em)[${chNumEsc}]\n    #v(2.5pt)`
+        ? `  #align(${chNumAlign})[#${wrapOffset(`text(font: ${chNumFontTuple}, size: ${style.roles.chapterNum.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.chapterNum.fontWeight)}", fill: rgb("${style.roles.chapterNum.color}")${formatTrackingArg(style.roles.chapterNum.trackingEm, 0.24)})[${chNumEsc}]`, style.roles.chapterNum.offsetMm)}]\n  #v(2.5pt)`
         : '',
-      `    #text(font: ${titleFontTuple}, size: ${style.roles.chapterTitle.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.chapterTitle.fontWeight)}", fill: rgb("${style.roles.chapterTitle.color}"), tracking: 0.1em)[${chTitleEsc}]`,
-      project.isAnthology && ch.author
-        ? `    #v(4pt)\n    #text(size: ${style.roles.chapterAuthor.fontSizePt}pt, fill: rgb("${style.roles.chapterAuthor.color}"))[文 / ${chAuthorEsc}]`
+      `  #align(${chTitleAlign})[#${wrapOffset(`text(font: ${titleFontTuple}, size: ${style.roles.chapterTitle.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.chapterTitle.fontWeight)}", fill: rgb("${style.roles.chapterTitle.color}")${formatTrackingArg(style.roles.chapterTitle.trackingEm, 0.12)})[${chTitleEsc}]`, style.roles.chapterTitle.offsetMm)}]`,
+      chSubtitleEsc
+        ? `  #v(2pt)\n  #align(${chTitleAlign})[#text(font: ${authorFontTuple}, size: ${Math.max(8, +(style.roles.chapterTitle.fontSizePt * 0.65).toFixed(1))}pt, fill: rgb("${style.roles.chapterAuthor.color}"))[${chSubtitleEsc}]]`
         : '',
-      style.templateId === 'route-modern'
-        ? `    #v(4pt)\n    #line(length: 22mm, stroke: (paint: rgb("${style.typography.accentColor}"), thickness: 0.65pt, dash: (2.6pt, 2pt)))`
+      author
+        ? `  #v(4pt)\n  #align(${chAuthorAlign})[#${wrapOffset(`text(font: ${authorFontTuple}, size: ${style.roles.chapterAuthor.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.chapterAuthor.fontWeight)}", fill: rgb("${style.roles.chapterAuthor.color}")${formatTrackingArg(style.roles.chapterAuthor.trackingEm)})[文 / ${chAuthorEsc}]`, style.roles.chapterAuthor.offsetMm)}]`
         : '',
-      `  ]`,
+      openerDecor,
       `]`,
     );
 
-    for (const blk of blocks) {
+    for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
+      const blk = blocks[bIdx];
       if (blk.type === 'scene-break') {
         lines.push(`#scene-break()`);
       } else if (blk.type === 'section') {
         const numPart = blk.number
-          ? `#text(font: ${secNumFontTuple}, size: ${style.roles.sectionNum.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.sectionNum.fontWeight)}", fill: rgb("${style.roles.sectionNum.color}"))[${escapeTypstText(blk.number)}]#h(2.5mm)`
+          ? `#text(font: ${secNumFontTuple}, size: ${style.roles.sectionNum.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.sectionNum.fontWeight)}", fill: rgb("${style.roles.sectionNum.color}")${formatTrackingArg(style.roles.sectionNum.trackingEm)})[${escapeTypstText(blk.number)}]#h(2.5mm)`
           : '';
-        const titlePart = `#text(font: ${secTitleFontTuple}, size: ${style.roles.sectionTitle.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.sectionTitle.fontWeight)}", fill: rgb("${style.roles.sectionTitle.color}"))[${escapeTypstText(blk.title ?? blk.raw)}]`;
+        const titlePart = `#text(font: ${secTitleFontTuple}, size: ${style.roles.sectionTitle.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.sectionTitle.fontWeight)}", fill: rgb("${style.roles.sectionTitle.color}")${formatTrackingArg(style.roles.sectionTitle.trackingEm)})[${escapeTypstText(blk.title ?? blk.raw)}]`;
         lines.push(
-          `#block(above: 18pt, below: 10pt, sticky: true, width: 100%)[\n  #set par(first-line-indent: 0em)\n  ${numPart}${titlePart}\n]`,
+          `#block(above: 18pt, below: 10pt, sticky: true, width: 100%)[\n  #set par(first-line-indent: 0em)\n  #align(${sectionAlign})[${numPart}${titlePart}]\n]`,
         );
       } else if (blk.type === 'letter') {
+        const letterBody = renderInlineToTypst(blk.raw, { showFootnote: style.headerFooter.showFootnote }).replace(/\r?\n/g, ' \\\n  ');
         lines.push(
           `#pad(left: 2em, right: 1em, top: 8pt, bottom: 8pt)[`,
+          `  #set par(first-line-indent: 0em, justify: ${style.roles.quote.align === 'justify' ? 'true' : 'false'})`,
+          `  #align(${quoteAlign})[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}")${formatTrackingArg(style.roles.quote.trackingEm)})[${letterBody}]]`,
+          blk.signature ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, fill: rgb("${style.roles.quote.color}"))[${escapeTypstText(blk.signature)}]]` : '',
+          blk.date ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${Math.max(7.5, +(style.roles.quote.fontSizePt - 0.5).toFixed(1))}pt, fill: luma(45%))[${escapeTypstText(blk.date)}]]` : '',
+          `]`,
+        );
+      } else if (blk.type === 'poem') {
+        const poemBody = blk.raw
+          .split(/\r?\n/)
+          .map((line) => renderInlineToTypst(line, { showFootnote: style.headerFooter.showFootnote }))
+          .join(' \\\n  ');
+        lines.push(
+          `#pad(left: 1.5em, right: 1.5em, top: 6pt, bottom: 6pt)[`,
+          `  #set par(first-line-indent: 0em, justify: false)`,
+          `  #align(${quoteAlign})[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}")${formatTrackingArg(style.roles.quote.trackingEm)})[${poemBody}]]`,
+          `]`,
+        );
+      } else if (blk.type === 'image') {
+        const mappedImg = options.blockImageMap?.[blk.id];
+        const safeImgPath = mappedImg && /^images\/[A-Za-z0-9._-]+$/.test(mappedImg) ? mappedImg : null;
+        const widthPct = Math.max(15, Math.min(100, blk.widthPercent ?? 80));
+        lines.push(
+          `#block(above: 8pt, below: 8pt, width: 100%)[`,
           `  #set par(first-line-indent: 0em)`,
-          `  #text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, fill: rgb("${style.roles.quote.color}"))[${renderInlineToTypst(blk.raw)}]`,
-          blk.signature ? `  #align(right)[${escapeTypstText(blk.signature)}]` : '',
+          safeImgPath
+            ? `  #align(center)[#image("${safeImgPath}", width: ${widthPct}%)]`
+            : `  #align(center)[#box(width: ${widthPct}%, stroke: 0.5pt + luma(70%), inset: 8pt)[#text(size: ${style.roles.footnote.fontSizePt}pt, fill: luma(50%))[${escapeTypstText(blk.caption || '插图占位')}]]]`,
+          blk.caption
+            ? `  #v(3pt)\n  #align(center)[#text(font: ${footnoteFontTuple}, size: ${style.roles.footnote.fontSizePt}pt, fill: rgb("${style.roles.footnote.color}"))[${escapeTypstText(blk.caption)}]]`
+            : '',
           `]`,
         );
       } else if (blk.type === 'paragraph') {
-        lines.push(
-          renderInlineToTypst(blk.raw, { strongColor: style.roles.bodyStrong.color }),
-          '',
-        );
+        const paraContent = renderInlineToTypst(blk.raw, {
+          showFootnote: style.headerFooter.showFootnote,
+          strongColor: style.roles.bodyStrong.color,
+          strongFont: strongFontTuple,
+          strongWeight: mapTypstWeight(style.roles.bodyStrong.fontWeight),
+          strongSizePt: style.roles.bodyStrong.fontSizePt,
+        });
+        if (bodyAlign !== 'left') {
+          lines.push(`#align(${bodyAlign})[${paraContent}]`, '');
+        } else {
+          lines.push(paraContent, '');
+        }
       }
     }
   }

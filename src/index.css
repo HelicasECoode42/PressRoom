@@ -69,15 +69,22 @@
 }
 
 /* 真实 3D 翻页纸叶层 */
+.page-turn-cover,
 .page-turn-leaf {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 50%;
-  transform-style: preserve-3d;
   pointer-events: none;
+}
+.page-turn-cover {
+  overflow: hidden;
+  z-index: 44;
+}
+.page-turn-leaf {
+  transform-style: preserve-3d;
   z-index: 45;
-  will-change: transform;
+  transform-origin: left center;
+}
+.page-turn-leaf[data-direction="backward"] {
+  transform-origin: right center;
 }
 .page-turn-face {
   position: absolute;
@@ -85,7 +92,17 @@
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   overflow: hidden;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+}
+.page-turn-face::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: linear-gradient(90deg, #3224161a, transparent 34%, #ffffff1a 88%, #3224161a);
+}
+.page-turn-leaf[data-direction="backward"] .page-turn-face::after,
+.page-turn-leaf[data-direction="forward"] .page-turn-face-back::after {
+  transform: scaleX(-1);
 }
 .page-turn-face-back {
   transform: rotateY(180deg);
@@ -119,7 +136,8 @@
   text-align: justify;
   text-justify: inter-ideograph;
   line-break: strict;
-  word-break: break-all;
+  word-break: normal;
+  overflow-wrap: anywhere;
   outline: none;
   white-space: pre-wrap;
 }

@@ -1,7 +1,7 @@
-export type TemplateId = 'standard' | 'route-modern';
+export type TemplateId = 'standard' | 'route-modern' | 'editorial-sans' | 'dual-column';
 export type CanvasEditMode = 'preview' | 'text' | 'spacing' | 'decor';
 export type BindingType = 'perfect' | 'smyth-sewn' | 'saddle-stitch' | 'exposed-spine';
-export type PaperSize = 'a5' | 'b6' | 'a6' | 'custom';
+export type PaperSize = 'a5' | 'b6' | 'a6' | 'b5' | 'fold' | 'custom';
 export type AlignMode = 'left' | 'center' | 'right' | 'justify';
 export type HeaderLineStyle = 'solid' | 'dashed' | 'double' | 'none';
 export type PageNumFormat = 'arabic' | 'dash' | 'pad' | 'cn';
@@ -106,6 +106,12 @@ export interface BookStyle {
   paper: {
     size: PaperSize;
     customMm?: { width: number; height: number };
+    /** N 折页折数（2–6 折，仅 size === 'fold' 时生效） */
+    foldPanels?: number;
+    /** N 折页展开总宽与高（默认 A4 横向 297×210mm） */
+    foldSheetMm?: { width: number; height: number };
+    /** 内页栏数（1 = 单栏，2 = 双栏轻刊） */
+    columns?: 1 | 2;
     binding: BindingType;
     bleedMm: 0 | 3 | 5;
     paperWeightGsm: 70 | 80 | 100;
@@ -170,6 +176,7 @@ export interface BookProject {
     title: string;
     subtitle?: string;
     author: string;
+    hidePersonalByline?: boolean;
     editionNote?: string;
   };
   chapterOrder: string[];
@@ -177,6 +184,8 @@ export interface BookProject {
   style: BookStyle;
   decorLayers: DecorationLayer[];
   snapshots: BookSnapshot[];
+  /** 软删除时间戳：进入回收站的书不再出现在书架，可恢复或彻底删除 */
+  trashedAt?: number;
 }
 
 export interface TemplateRecord {

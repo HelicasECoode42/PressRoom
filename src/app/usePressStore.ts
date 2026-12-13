@@ -21,10 +21,22 @@ import type {
   TextRoleId,
   TextRoleToken,
 } from '../core/schema/types';
-import { db } from '../infra/db';
+import { db, type AssetRow, type ChapterBlocksRow } from '../infra/db';
+import { createProjectWriter } from '../infra/projectWrites';
+import { readFontFamily } from '../engine/localFonts';
 import type { ImportedChapterPayload } from '../infra/parsers';
+import { countBodyWords } from '../core/text/wordCount';
+import { fixPunctuationFormatting } from '../core/text/textCleaner';
+import {
+  sanitizeBlocks,
+  sanitizeFontDescriptor,
+  sanitizeProject,
+  sanitizeStyle,
+  sanitizeTemplate,
+} from '../core/schema/sanitize';
 
 const CN_DIGITS = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+
 function formatChineseChapterNum(n: number): string {
   if (n <= 0) return '';
   if (n < 10) return `第${CN_DIGITS[n]}章`;
@@ -85,7 +97,7 @@ function createSampleBook(): {
 
   const project: BookProject = {
     id,
-    schemaVersion: 1,
+    schemaVersion: 2,
     createdAt: now,
     updatedAt: now,
     isAnthology: false,
@@ -103,15 +115,78 @@ function createSampleBook(): {
   return { project, blocksMap: { [ch1Id]: ch1Blocks, [ch2Id]: ch2Blocks } };
 }
 
+/** IndexedDB 写失败必须让用户看见，而不是安静地当作已保存 */
+export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+
+export type UndoEntry =
+  | { kind: 'style'; bookId: string; style: BookStyle; decorLayers: DecorationLayer[]; label: string }
+  | { kind: 'import'; bookId: string; chapterOrder: string[]; chapters: BookProject['chapters']; blocksMap: Record<string, ContentBlock[]>; label: string }
+  | { kind: 'blocks'; bookId: string; chapterId: string; blocks: ContentBlock[]; label: string }
+  | {
+      kind: 'chapter';
+      bookId: string;
+      chapter: ChapterMeta;
+      index: number;
+      blocks: ContentBlock[];
+      label: string;
+    }
+  | {
+      kind: 'multi';
+      bookId: string;
+      entries: Array<{ chapterId: string; blocks: ContentBlock[] }>;
+      label: string;
+    };
+
+function describeDbError(err: unknown): string {
+  if (err instanceof Error) {
+    if (err.name === 'QuotaExceededError' || /quota/i.test(err.message)) {
+      return '浏览器本地存储空间不足，本次修改没有写入。请先导出工程备份，再清理不再使用的装饰图。';
+    }
+    if (err.name === 'InvalidStateError' || /blocked|version/i.test(err.message)) {
+      return '本地数据库被其他标签页占用或版本冲突，本次修改没有写入。请关闭其他 PressRoom 标签页后重试。';
+    }
+    return `本地保存失败：${err.message}`;
+  }
+  return '本地保存失败：未知错误';
+}
+
+function fontDescriptorFromRow(row: AssetRow): FontDescriptor | null {
+  if (!row.meta) return null;
+  try {
+    return sanitizeFontDescriptor(JSON.parse(row.meta));
+  } catch {
+    return null;
+  }
+}
+
+/** 申请持久化存储：把来源标记为 persistent，浏览器清理空间时不会优先淘汰书稿 */
+async function requestPersistentStorage(): Promise<void> {
+  try {
+    if (!navigator.storage?.persist || !navigator.storage.persisted) return;
+    if (await navigator.storage.persisted()) return;
+    await navigator.storage.persist();
+  } catch {
+    // 不支持或被拒绝时保持原样，不影响使用
+  }
+}
+
 interface PressState {
   hydrated: boolean;
   books: BookProject[];
+  /** 回收站中的书（软删除，可恢复） */
+  trashedBooks: BookProject[];
   activeBookId: string;
   /** 当前打开书籍的分章块树 */
   blocksMap: Record<string, ContentBlock[]>;
   templates: TemplateRecord[];
   customFonts: FontDescriptor[];
   missingFontNotices: MissingFontNotice[];
+
+  // 保存状态
+  saveState: SaveState;
+  saveError: string;
+  hydrateError: string;
+  undoStack: UndoEntry[];
 
   // UI 运行态
   mode: CanvasEditMode;
@@ -120,17 +195,25 @@ interface PressState {
 
   // Actions
   hydrate: () => Promise<void>;
+  retryActiveSave: () => void;
+  pendingChapterRows: () => ChapterBlocksRow[];
   selectBook: (bookId: string) => Promise<void>;
   createNewBook: (title: string, isAnthology: boolean) => Promise<void>;
-  deleteBook: (bookId: string) => Promise<void>;
+  deleteBook: (bookId: string) => Promise<boolean>;
+  restoreBook: (bookId: string) => Promise<void>;
+  purgeBook: (bookId: string) => Promise<void>;
+  cleanupOrphanAssets: () => Promise<number>;
   toggleAnthology: (enabled: boolean) => void;
   updateBookMeta: (patch: Partial<BookProject['meta']>) => void;
   updateChapterMeta: (chapterId: string, patch: Partial<ChapterMeta>) => void;
   addChapter: () => Promise<string | null>;
-  deleteChapter: (chapterId: string) => Promise<void>;
+  deleteChapter: (chapterId: string) => Promise<boolean>;
   reorderChapters: (fromIndex: number, toIndex: number) => void;
   setChapterBlocks: (chapterId: string, blocks: ContentBlock[]) => void;
+  undoLastEdit: () => Promise<string | null>;
+  fixBookPunctuation: () => Promise<number>;
   importChapters: (imported: ImportedChapterPayload[], replaceExisting: boolean) => Promise<void>;
+
 
   updateStyle: (updater: (style: BookStyle) => void) => void;
   updateRole: (roleId: TextRoleId, patch: Partial<TextRoleToken>) => void;
@@ -145,7 +228,8 @@ interface PressState {
   importTemplate: (tpl: TemplateRecord) => Promise<void>;
   applyTemplate: (tplId: string, slices: TemplateApplySlices) => void;
   dismissMissingFonts: () => void;
-  addLocalFont: (font: FontDescriptor) => void;
+  addLocalFont: (font: FontDescriptor, bytes?: ArrayBuffer) => Promise<void>;
+  loadLocalFonts: () => Promise<Array<{ descriptor: FontDescriptor; bytes: ArrayBuffer }>>;
 
   // 模式与视图
   setMode: (mode: CanvasEditMode) => void;
@@ -155,11 +239,106 @@ interface PressState {
 
 export const usePressStore = create<PressState>()(
   immer((set, get) => {
+    const setSaveState = (next: SaveState, error = '') =>
+      set((d) => {
+        d.saveState = next;
+        d.saveError = next === 'error' ? error : '';
+      });
+
+    const projectWriter = createProjectWriter();
+    const dirtyChapters = new Map<string, ChapterBlocksRow>();
+    let pendingWrites = 0;
+    let hydrateTask: Promise<void> | undefined;
+    let selection = 0;
+    const writeBook = async (book: BookProject, options: NonNullable<Parameters<typeof projectWriter.write>[1]> = {}): Promise<boolean> => {
+      const dirty = [...dirtyChapters.values()].filter((row) => row.projectId === book.id);
+      const rows = new Map(
+        dirty.filter((row) => !options.purge && !options.replaceChapters && Object.hasOwn(book.chapters, row.chapterId))
+          .map((row) => [row.key, row]),
+      );
+      for (const row of options.rows ?? []) rows.set(row.key, row);
+      if (++pendingWrites === 1) setSaveState('saving');
+      try {
+        await projectWriter.write(book, { ...options, rows: [...rows.values()] });
+        for (const row of dirty) {
+          if (dirtyChapters.get(row.key) === row) dirtyChapters.delete(row.key);
+        }
+        if (pendingWrites === 1) {
+          if (dirtyChapters.size === 0) setSaveState('saved');
+          else setSaveState('error', '还有其他书稿中的正文未保存。切换到对应书稿重试，或导出工程备份。');
+        }
+        return true;
+      } catch (err) {
+        setSaveState('error', describeDbError(err));
+        return false;
+      } finally {
+        pendingWrites--;
+      }
+    };
+
+    /** 书稿 + 块树双写；任一步失败都会把错误亮到顶栏，而不是静默当作已保存 */
     const persistActiveBook = () => {
       const s = get();
       const book = s.books.find((b) => b.id === s.activeBookId);
+      if (book) void writeBook(book);
+    };
+
+    const pushUndo = (entry: UndoEntry) =>
+      set((d) => {
+        d.undoStack.push(entry);
+        if (d.undoStack.length > 40) d.undoStack.splice(0, d.undoStack.length - 40);
+      });
+
+    let lastStyleUndoAt = 0;
+    let lastStyleUndoLabel = '';
+    /** 连续拖动滑块时 800ms 内合并为一条撤销记录，避免刷爆 40 步撤销栈 */
+    const pushStyleUndo = (label: string) => {
+      const s = get();
+      const book = s.books.find((b) => b.id === s.activeBookId);
+      if (!book) return;
+      const now = Date.now();
+      const last = s.undoStack.at(-1);
+      if (
+        last &&
+        last.kind === 'style' &&
+        last.bookId === book.id &&
+        lastStyleUndoLabel === label &&
+        now - lastStyleUndoAt < 800
+      ) {
+        lastStyleUndoAt = now;
+        return;
+      }
+      lastStyleUndoAt = now;
+      lastStyleUndoLabel = label;
+      pushUndo({
+        kind: 'style',
+        bookId: book.id,
+        style: structuredClone(book.style),
+        decorLayers: structuredClone(book.decorLayers),
+        label,
+      });
+    };
+
+    const blockRow = (bookId: string, chapterId: string, blocks: ContentBlock[]): ChapterBlocksRow => ({
+      key: `${bookId}::${chapterId}`, projectId: bookId, chapterId, blocks, updatedAt: Date.now(),
+    });
+
+    const applyBlocks = (bookId: string, chapterId: string, blocks: ContentBlock[]) => {
+      const safeBlocks = sanitizeBlocks(blocks);
+      const wordCount = countBodyWords(safeBlocks);
+      set((d) => {
+        if (d.activeBookId === bookId) d.blocksMap[chapterId] = safeBlocks;
+        const book = d.books.find((b) => b.id === bookId);
+        if (book && book.chapters[chapterId]) {
+          book.chapters[chapterId].wordCount = wordCount;
+          book.updatedAt = Date.now();
+        }
+      });
+      const book = get().books.find((b) => b.id === bookId);
       if (book) {
-        void db.projects.put(structuredClone(book));
+        const row = blockRow(bookId, chapterId, safeBlocks);
+        dirtyChapters.set(row.key, row);
+        void writeBook(book);
       }
     };
 
@@ -168,75 +347,117 @@ export const usePressStore = create<PressState>()(
     return {
       hydrated: false,
       books: [initial.project],
+      trashedBooks: [],
       activeBookId: initial.project.id,
       blocksMap: initial.blocksMap,
       templates: createBuiltinTemplates(),
       customFonts: [],
       missingFontNotices: [],
+      saveState: 'idle',
+      saveError: '',
+      hydrateError: '',
+      undoStack: [],
       mode: 'preview',
       showGuides: false,
       activeChapterId: initial.project.chapterOrder[0],
 
-      hydrate: async () => {
+      hydrate: () => (hydrateTask ??= (async () => {
         try {
-          const [storedBooks, storedTemplates] = await Promise.all([
+          const [storedBookRows, storedTemplateRows, storedFontRows] = await Promise.all([
             db.projects.orderBy('updatedAt').reverse().toArray(),
             db.templates.toArray(),
+            db.assets.where('kind').equals('font').toArray(),
           ]);
 
+          projectWriter.remember(storedBookRows);
+          dirtyChapters.clear();
+          // 历史数据可能来自旧版本或被手改过：逐条归一，坏记录丢弃而不是整库失败
+          const books: BookProject[] = [];
+          const trashedBooks: BookProject[] = [];
+          for (const row of storedBookRows) {
+            const project = sanitizeProject(row);
+            if (!project) continue;
+            (project.trashedAt ? trashedBooks : books).push(project);
+          }
+
+          const customFonts: FontDescriptor[] = [];
+          for (const row of storedFontRows) {
+            const descriptor = fontDescriptorFromRow(row);
+            if (descriptor) customFonts.push(descriptor);
+          }
+
           const builtins = createBuiltinTemplates();
-          const mergedTemplates = [
-            ...builtins.map((b) => {
-              const saved = storedTemplates.find((t) => t.id === b.id);
-              return saved ? { ...b, favorite: saved.favorite } : b;
-            }),
-            ...storedTemplates.filter((t) => t.source !== 'builtin'),
+          const favoriteById = new Map(storedTemplateRows.map((row) => [row.id, row.favorite === true]));
+          const mergedTemplates: TemplateRecord[] = [
+            ...builtins.map((b) => ({ ...b, favorite: favoriteById.get(b.id) ?? b.favorite })),
+            ...storedTemplateRows
+              .filter((row) => row.source !== 'builtin')
+              .map((row) => sanitizeTemplate(row))
+              .filter((tpl): tpl is TemplateRecord => !!tpl),
           ];
 
-          if (storedBooks.length > 0) {
-            const first = storedBooks[0];
+          if (books.length > 0) {
+            const first = books[0];
             const rows = await db.chapterBlocks.where('projectId').equals(first.id).toArray();
             const map: Record<string, ContentBlock[]> = {};
-            for (const row of rows) map[row.chapterId] = row.blocks;
+            for (const row of rows) map[row.chapterId] = sanitizeBlocks(row.blocks);
 
             set((d) => {
               d.hydrated = true;
-              d.books = storedBooks;
+              d.books = books;
+              d.trashedBooks = trashedBooks;
               d.activeBookId = first.id;
               d.blocksMap = map;
               d.activeChapterId = first.chapterOrder[0] ?? '';
               d.templates = mergedTemplates;
+              d.customFonts = customFonts;
+              d.hydrateError = '';
             });
           } else {
             // 首次打开写入示例工程到本地书架
             const cur = get();
             const book = cur.books[0];
-            await db.projects.put(structuredClone(book));
-            for (const [chId, blocks] of Object.entries(cur.blocksMap)) {
-              await db.chapterBlocks.put({
-                key: `${book.id}::${chId}`,
-                projectId: book.id,
-                chapterId: chId,
-                blocks: structuredClone(blocks),
-                updatedAt: Date.now(),
-              });
-            }
+            await projectWriter.write(book, {
+              create: true,
+              rows: Object.entries(cur.blocksMap).map(([chId, blocks]) => blockRow(book.id, chId, blocks)),
+            });
             set((d) => {
               d.hydrated = true;
+              d.trashedBooks = trashedBooks;
               d.templates = mergedTemplates;
+              d.customFonts = customFonts;
+              d.hydrateError = '';
             });
           }
-        } catch {
+          void requestPersistentStorage();
+        } catch (err) {
+          // 读不出来时不要假装成功：保留示例书在内存里，同时把原因亮出来
           set((d) => {
             d.hydrated = true;
+            d.hydrateError = describeDbError(err);
           });
         }
-      },
+      })().finally(() => { hydrateTask = undefined; })),
+
+      retryActiveSave: persistActiveBook,
+      pendingChapterRows: () => [...dirtyChapters.values()],
 
       selectBook: async (bookId) => {
-        const rows = await db.chapterBlocks.where('projectId').equals(bookId).toArray();
+        const request = ++selection;
         const map: Record<string, ContentBlock[]> = {};
-        for (const row of rows) map[row.chapterId] = row.blocks;
+        try {
+          const rows = await db.chapterBlocks.where('projectId').equals(bookId).toArray();
+          for (const row of rows) map[row.chapterId] = sanitizeBlocks(row.blocks);
+        } catch (err) {
+          set((d) => {
+            d.hydrateError = describeDbError(err);
+          });
+          return;
+        }
+        if (request !== selection) return;
+        for (const row of dirtyChapters.values()) {
+          if (row.projectId === bookId) map[row.chapterId] = row.blocks;
+        }
         set((d) => {
           d.activeBookId = bookId;
           d.blocksMap = map;
@@ -254,7 +475,7 @@ export const usePressStore = create<PressState>()(
 
         const newBook: BookProject = {
           id,
-          schemaVersion: 1,
+          schemaVersion: 2,
           createdAt: now,
           updatedAt: now,
           isAnthology,
@@ -266,7 +487,6 @@ export const usePressStore = create<PressState>()(
               kind: 'chapter',
               number: '第一章',
               title: '未命名篇章',
-              author: isAnthology ? '参与作者 A' : undefined,
               tags: [],
               wordCount: 0,
             },
@@ -279,14 +499,7 @@ export const usePressStore = create<PressState>()(
           { id: `b-${now}`, type: 'paragraph', raw: '在此开始写作，或点击顶栏「导入稿件」拖入你的 .md / .txt / .docx 文档。' },
         ];
 
-        await db.projects.put(newBook);
-        await db.chapterBlocks.put({
-          key: `${id}::${chId}`,
-          projectId: id,
-          chapterId: chId,
-          blocks: initBlocks,
-          updatedAt: now,
-        });
+        if (!(await writeBook(newBook, { create: true, rows: [blockRow(id, chId, initBlocks)] }))) return;
 
         set((d) => {
           d.books.unshift(newBook);
@@ -298,15 +511,79 @@ export const usePressStore = create<PressState>()(
 
       deleteBook: async (bookId) => {
         const s = get();
-        if (s.books.length <= 1) return;
-        await db.projects.delete(bookId);
-        await db.chapterBlocks.where('projectId').equals(bookId).delete();
+        if (s.books.length <= 1) return false;
+        const book = s.books.find((b) => b.id === bookId);
+        if (!book) return false;
+
+        // 软删除：先落库成回收站记录，书架只是不再显示它，误删可恢复
+        const trashed: BookProject = {
+          ...structuredClone(book),
+          trashedAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        if (!(await writeBook(trashed))) return false;
+
         const remaining = s.books.filter((b) => b.id !== bookId);
-        const nextId = s.activeBookId === bookId ? remaining[0].id : s.activeBookId;
         set((d) => {
           d.books = remaining;
+          d.trashedBooks.unshift(trashed);
+          d.undoStack = d.undoStack.filter((entry) => entry.bookId !== bookId);
         });
-        await get().selectBook(nextId);
+        if (s.activeBookId === bookId) await get().selectBook(remaining[0].id);
+        return true;
+      },
+
+      restoreBook: async (bookId) => {
+        const book = get().trashedBooks.find((b) => b.id === bookId);
+        if (!book) return;
+        const restored: BookProject = { ...structuredClone(book), updatedAt: Date.now() };
+        delete restored.trashedAt;
+        if (!(await writeBook(restored))) return;
+        set((d) => {
+          d.trashedBooks = d.trashedBooks.filter((b) => b.id !== bookId);
+          d.books.unshift(restored);
+        });
+        await get().selectBook(bookId);
+      },
+
+      purgeBook: async (bookId) => {
+        const book = get().trashedBooks.find((candidate) => candidate.id === bookId);
+        if (!book || !(await writeBook(book, { purge: true }))) return;
+        set((d) => {
+          d.trashedBooks = d.trashedBooks.filter((candidate) => candidate.id !== bookId);
+          d.undoStack = d.undoStack.filter((entry) => entry.bookId !== bookId);
+        });
+        await get().cleanupOrphanAssets();
+      },
+
+      /** 清理不再被任何书或模板引用的装饰图/字体素材，避免 IndexedDB 无限膨胀 */
+      cleanupOrphanAssets: async () => {
+        const s = get();
+        // 书架没读完整时不要回收素材，否则可能把还在用的图片/字体删掉
+        if (s.hydrateError) return 0;
+        try {
+          return await db.transaction('rw', db.projects, db.templates, db.chapterBlocks, db.assets, async () => {
+            const [books, templates, chapters, assets] = await Promise.all([
+              db.projects.toArray(), db.templates.toArray(), db.chapterBlocks.toArray(), db.assets.toArray(),
+            ]);
+            const referenced = new Set<string>();
+            for (const owner of [...books, ...templates, ...s.books, ...s.trashedBooks, ...s.templates]) {
+              for (const layer of owner.decorLayers ?? []) referenced.add(layer.assetId);
+            }
+            for (const row of chapters) {
+              for (const block of row.blocks) if (block.assetId) referenced.add(block.assetId);
+            }
+            // An upload in another tab may be between saving the asset and attaching its layer.
+            const gracePeriod = Date.now() - 60_000;
+            const orphanIds = assets
+              .filter((asset) => asset.kind === 'image' && asset.createdAt < gracePeriod && !referenced.has(asset.id))
+              .map((asset) => asset.id);
+            await db.assets.bulkDelete(orphanIds);
+            return orphanIds.length;
+          });
+        } catch {
+          return 0;
+        }
       },
 
       toggleAnthology: (enabled) => {
@@ -352,59 +629,57 @@ export const usePressStore = create<PressState>()(
         const initBlocks: ContentBlock[] = [
           { id: `blk-${now}`, type: 'paragraph', raw: '在此输入新章节正文，切至「改文字」即可直接编辑。' },
         ];
-        await db.chapterBlocks.put({
-          key: `${book.id}::${chId}`,
-          projectId: book.id,
-          chapterId: chId,
-          blocks: initBlocks,
-          updatedAt: now,
-        });
+        const chapter: ChapterMeta = {
+          id: chId, kind: 'chapter', number: nextNum, title: '未命名新章',
+          tags: [], wordCount: countBodyWords(initBlocks),
+        };
+        const updated = { ...book, chapterOrder: [...book.chapterOrder, chId],
+          chapters: { ...book.chapters, [chId]: chapter }, updatedAt: now };
+        if (!(await writeBook(updated, { rows: [blockRow(book.id, chId, initBlocks)] }))) return null;
         set((d) => {
-          const b = d.books.find((x) => x.id === d.activeBookId);
-          if (b) {
-            b.chapterOrder.push(chId);
-            b.chapters[chId] = {
-              id: chId,
-              kind: 'chapter',
-              number: nextNum,
-              title: '未命名新章',
-              author: b.isAnthology ? b.meta.author : undefined,
-              tags: [],
-              wordCount: 24,
-            };
-            b.updatedAt = now;
+          const target = d.books.find((candidate) => candidate.id === book.id);
+          if (target) {
+            target.chapterOrder = updated.chapterOrder;
+            target.chapters[chId] = chapter;
+            target.updatedAt = now;
           }
-          d.blocksMap[chId] = initBlocks;
-          d.activeChapterId = chId;
+          if (d.activeBookId === book.id) {
+            d.blocksMap[chId] = initBlocks;
+            d.activeChapterId = chId;
+          }
         });
-        persistActiveBook();
         return chId;
       },
 
       deleteChapter: async (chapterId) => {
         const s = get();
         const book = s.books.find((b) => b.id === s.activeBookId);
-        if (!book || book.chapterOrder.length <= 1) return;
-        await db.chapterBlocks.delete(`${book.id}::${chapterId}`);
-        set((d) => {
-          const b = d.books.find((x) => x.id === d.activeBookId);
-          if (!b) return;
-          b.chapterOrder = b.chapterOrder.filter((id) => id !== chapterId);
-          delete b.chapters[chapterId];
-          delete d.blocksMap[chapterId];
-          // 同步刷新常规「第X章」序号
-          b.chapterOrder.forEach((id, idx) => {
-            const c = b.chapters[id];
-            if (c && c.number && /^第[〇一二三四五六七八九十0-9]+章$/.test(c.number)) {
-              c.number = formatChineseChapterNum(idx + 1);
-            }
-          });
-          if (d.activeChapterId === chapterId) {
-            d.activeChapterId = b.chapterOrder[0] ?? '';
+        if (!book || book.chapterOrder.length <= 1) return false;
+        const index = book.chapterOrder.indexOf(chapterId);
+        const chapter = book.chapters[chapterId];
+        if (!chapter || index < 0) return false;
+        const blocks = structuredClone(s.blocksMap[chapterId] ?? []);
+
+        const chapterOrder = book.chapterOrder.filter((id) => id !== chapterId);
+        const chapters = { ...book.chapters };
+        delete chapters[chapterId];
+        chapterOrder.forEach((id, position) => {
+          const remaining = chapters[id];
+          if (remaining?.number && /^第[〇一二三四五六七八九十0-9]+章$/.test(remaining.number)) {
+            chapters[id] = { ...remaining, number: formatChineseChapterNum(position + 1) };
           }
-          b.updatedAt = Date.now();
         });
-        persistActiveBook();
+        const updated = { ...book, chapterOrder, chapters, updatedAt: Date.now() };
+        if (!(await writeBook(updated, { removeChapterId: chapterId }))) return false;
+        pushUndo({ kind: 'chapter', bookId: book.id, chapter, index, blocks, label: `删除章节「${chapter.title}」` });
+        set((d) => {
+          const target = d.books.find((candidate) => candidate.id === book.id);
+          if (target) Object.assign(target, { chapterOrder, chapters, updatedAt: updated.updatedAt });
+          if (d.activeBookId !== book.id) return;
+          delete d.blocksMap[chapterId];
+          if (d.activeChapterId === chapterId) d.activeChapterId = chapterOrder[0] ?? '';
+        });
+        return true;
       },
 
       reorderChapters: (fromIndex, toIndex) => {
@@ -434,24 +709,128 @@ export const usePressStore = create<PressState>()(
       },
 
       setChapterBlocks: (chapterId, blocks) => {
-        const bookId = get().activeBookId;
-        const wordCount = blocks.reduce((acc, b) => acc + b.raw.replace(/\s+/g, '').length, 0);
-        set((d) => {
-          d.blocksMap[chapterId] = blocks;
-          const b = d.books.find((x) => x.id === d.activeBookId);
-          if (b && b.chapters[chapterId]) {
-            b.chapters[chapterId].wordCount = wordCount;
-            b.updatedAt = Date.now();
+        const state = get();
+        const bookId = state.activeBookId;
+        const previous = state.blocksMap[chapterId] ?? [];
+        if (previous === blocks) return;
+        const title = state.books.find((b) => b.id === bookId)?.chapters[chapterId]?.title ?? '本章';
+        pushUndo({
+          kind: 'blocks',
+          bookId,
+          chapterId,
+          blocks: structuredClone(previous),
+          label: `编辑「${title}」`,
+        });
+        applyBlocks(bookId, chapterId, blocks);
+      },
+
+      undoLastEdit: async () => {
+        const entry = get().undoStack.at(-1);
+        if (!entry || pendingWrites > 0) return null;
+        const book = get().books.find((candidate) => candidate.id === entry.bookId);
+        if (!book) return null;
+        const removeUndo = () => {
+          const index = get().undoStack.indexOf(entry);
+          if (index >= 0) set((draft) => { draft.undoStack.splice(index, 1); });
+        };
+        if (entry.kind === 'style') {
+          const updated = { ...book, style: entry.style, decorLayers: entry.decorLayers, updatedAt: Date.now() };
+          if (!(await writeBook(updated))) return null;
+          set((draft) => {
+            const index = draft.books.findIndex((candidate) => candidate.id === book.id);
+            if (index >= 0) draft.books[index] = updated;
+          });
+          removeUndo();
+          return entry.label;
+        }
+        if (entry.kind === 'import') {
+          const { chapterOrder, chapters, blocksMap } = entry;
+          const updated = { ...book, chapterOrder, chapters, updatedAt: Date.now() };
+          const rows = chapterOrder.map((chapterId) => blockRow(book.id, chapterId, blocksMap[chapterId] ?? []));
+          if (!(await writeBook(updated, { rows, replaceChapters: true }))) return null;
+          set((draft) => {
+            const index = draft.books.findIndex((candidate) => candidate.id === book.id);
+            if (index >= 0) draft.books[index] = updated;
+            if (draft.activeBookId === book.id) {
+              draft.blocksMap = blocksMap;
+              draft.activeChapterId = chapterOrder[0] ?? '';
+            }
+          });
+          removeUndo();
+          return entry.label;
+        }
+        const chapters = { ...book.chapters };
+        const chapterOrder = [...book.chapterOrder];
+        if (entry.kind === 'chapter') {
+          chapterOrder.splice(Math.min(entry.index, chapterOrder.length), 0, entry.chapter.id);
+          chapters[entry.chapter.id] = entry.chapter;
+        }
+        const snapshots = entry.kind === 'chapter'
+          ? [{ chapterId: entry.chapter.id, blocks: entry.blocks }]
+          : entry.kind === 'multi' ? entry.entries : [entry];
+        const rows: ChapterBlocksRow[] = [];
+        for (const snapshot of snapshots) {
+          const chapter = chapters[snapshot.chapterId];
+          if (!chapter) return null;
+          chapters[chapter.id] = { ...chapter, wordCount: countBodyWords(snapshot.blocks) };
+          rows.push(blockRow(book.id, chapter.id, snapshot.blocks));
+        }
+        const updated = { ...book, chapterOrder, chapters, updatedAt: Date.now() };
+        if (!(await writeBook(updated, { rows }))) return null;
+        set((draft) => {
+          const target = draft.books.find((candidate) => candidate.id === book.id);
+          if (target) Object.assign(target, { chapterOrder, chapters, updatedAt: updated.updatedAt });
+          if (draft.activeBookId !== book.id) return;
+          for (const row of rows) draft.blocksMap[row.chapterId] = row.blocks;
+        });
+        removeUndo();
+        return entry.label;
+      },
+
+      fixBookPunctuation: async () => {
+        const state = get();
+        const book = state.books.find((item) => item.id === state.activeBookId);
+        if (!book) return 0;
+        const updatedAt = Date.now();
+        const rows: ChapterBlocksRow[] = [];
+        let changed = 0;
+        for (const chapterId of book.chapterOrder) {
+          const original = state.blocksMap[chapterId] ?? [];
+          const blocks = original.map(fixPunctuationFormatting);
+          const count = blocks.filter((block, index) => block !== original[index]).length;
+          if (count === 0) continue;
+          changed += count;
+          rows.push({ key: `${book.id}::${chapterId}`, projectId: book.id, chapterId, blocks, updatedAt });
+        }
+        if (!rows.length) return 0;
+        const chapters = { ...book.chapters };
+        for (const row of rows) {
+          chapters[row.chapterId] = { ...chapters[row.chapterId], wordCount: countBodyWords(row.blocks) };
+        }
+        if (!(await writeBook({ ...book, chapters, updatedAt }, { rows }))) {
+          throw new Error(get().saveError);
+        }
+        pushUndo({
+          kind: 'multi',
+          bookId: book.id,
+          entries: rows.map((row) => ({
+            chapterId: row.chapterId,
+            blocks: state.blocksMap[row.chapterId] ?? [],
+          })),
+          label: `批量修复 ${changed} 处标点`,
+        });
+        set((draft) => {
+          const target = draft.books.find((item) => item.id === book.id);
+          if (!target) return;
+          target.updatedAt = updatedAt;
+          for (const row of rows) {
+            if (target.chapters[row.chapterId]) {
+              target.chapters[row.chapterId].wordCount = chapters[row.chapterId].wordCount;
+            }
+            if (draft.activeBookId === book.id) draft.blocksMap[row.chapterId] = row.blocks;
           }
         });
-        void db.chapterBlocks.put({
-          key: `${bookId}::${chapterId}`,
-          projectId: bookId,
-          chapterId,
-          blocks: structuredClone(blocks),
-          updatedAt: Date.now(),
-        });
-        persistActiveBook();
+        return changed;
       },
 
       importChapters: async (imported, replaceExisting) => {
@@ -464,47 +843,56 @@ export const usePressStore = create<PressState>()(
         const newChapters: Record<string, ChapterMeta> = replaceExisting ? {} : { ...book.chapters };
         const newBlocksMap: Record<string, ContentBlock[]> = replaceExisting ? {} : { ...s.blocksMap };
 
-        if (replaceExisting) {
-          await db.chapterBlocks.where('projectId').equals(book.id).delete();
-        }
-
+        const rows: ChapterBlocksRow[] = [];
+        const importId = crypto.randomUUID?.() ?? `${now}-${Math.random().toString(36).slice(2)}`;
         for (let i = 0; i < imported.length; i++) {
           const item = imported[i];
-          const chId = `ch-${now}-${i}`;
+          const chId = `ch-${importId}-${i}`;
           newOrder.push(chId);
           newChapters[chId] = {
             id: chId,
             kind: 'chapter',
             number: formatChineseChapterNum(newOrder.length),
             title: item.title,
-            author: book.isAnthology ? book.meta.author : undefined,
             tags: [],
             wordCount: item.wordCount,
           };
-          newBlocksMap[chId] = item.blocks;
-          await db.chapterBlocks.put({
+          const blocks = item.blocks.map((block, index) => ({ ...block, id: `${chId}-${index}` }));
+          newBlocksMap[chId] = blocks;
+          rows.push({
             key: `${book.id}::${chId}`,
             projectId: book.id,
             chapterId: chId,
-            blocks: structuredClone(item.blocks),
+            blocks,
             updatedAt: now,
           });
         }
 
+        const updated = { ...book, chapterOrder: newOrder, chapters: newChapters, updatedAt: now };
+        if (!(await writeBook(updated, { rows, replaceChapters: replaceExisting }))) {
+          throw new Error(get().saveError);
+        }
+        pushUndo({
+          kind: 'import', bookId: book.id, chapterOrder: book.chapterOrder,
+          chapters: book.chapters, blocksMap: s.blocksMap,
+          label: replaceExisting ? '替换全书稿件' : '导入稿件',
+        });
         set((d) => {
-          const b = d.books.find((x) => x.id === d.activeBookId);
+          const b = d.books.find((x) => x.id === book.id);
           if (b) {
             b.chapterOrder = newOrder;
             b.chapters = newChapters;
             b.updatedAt = now;
           }
-          d.blocksMap = newBlocksMap;
-          d.activeChapterId = newOrder[0] ?? '';
+          if (d.activeBookId === book.id) {
+            d.blocksMap = newBlocksMap;
+            d.activeChapterId = newOrder[0] ?? '';
+          }
         });
-        persistActiveBook();
       },
 
       updateStyle: (updater) => {
+        pushStyleUndo('调整版式参数');
         set((d) => {
           const b = d.books.find((x) => x.id === d.activeBookId);
           if (b) {
@@ -516,6 +904,7 @@ export const usePressStore = create<PressState>()(
       },
 
       updateRole: (roleId, patch) => {
+        pushStyleUndo('调整文字角色');
         set((d) => {
           const b = d.books.find((x) => x.id === d.activeBookId);
           if (b) {
@@ -527,6 +916,7 @@ export const usePressStore = create<PressState>()(
       },
 
       updateDecorLayer: (layerId, patch) => {
+        pushStyleUndo('调整装饰图层');
         set((d) => {
           const b = d.books.find((x) => x.id === d.activeBookId);
           const layer = b?.decorLayers.find((l) => l.id === layerId);
@@ -539,6 +929,7 @@ export const usePressStore = create<PressState>()(
       },
 
       addDecorLayer: (layer) => {
+        pushStyleUndo(`添加装饰「${layer.name}」`);
         set((d) => {
           const b = d.books.find((x) => x.id === d.activeBookId);
           if (b) {
@@ -550,6 +941,7 @@ export const usePressStore = create<PressState>()(
       },
 
       deleteDecorLayer: (layerId) => {
+        pushStyleUndo('删除装饰图层');
         set((d) => {
           const b = d.books.find((x) => x.id === d.activeBookId);
           if (b) {
@@ -558,9 +950,14 @@ export const usePressStore = create<PressState>()(
           }
         });
         persistActiveBook();
+        // 图层删掉后，对应的图片素材如果没有别处引用就一起回收，避免配额被历史图片吃满
+        void get()
+          .cleanupOrphanAssets()
+          .catch(() => 0);
       },
 
       duplicateDecorLayer: (layerId) => {
+        pushStyleUndo('复制装饰图层');
         let createdId: string | null = null;
         set((d) => {
           const b = d.books.find((x) => x.id === d.activeBookId);
@@ -602,25 +999,47 @@ export const usePressStore = create<PressState>()(
           decorLayers: structuredClone(book.decorLayers),
           requiredFontIds,
         };
-        await db.templates.put(tpl);
+        setSaveState('saving');
+        try {
+          await db.templates.put(tpl);
+          setSaveState('saved');
+        } catch (err) {
+          setSaveState('error', describeDbError(err));
+          return;
+        }
         set((d) => {
           d.templates.push(tpl);
         });
       },
 
       toggleTemplateFavorite: async (tplId) => {
-        set((d) => {
-          const t = d.templates.find((x) => x.id === tplId);
-          if (t) t.favorite = !t.favorite;
-        });
-        const updated = get().templates.find((x) => x.id === tplId);
-        if (updated) await db.templates.put(structuredClone(updated));
+        const template = get().templates.find((item) => item.id === tplId);
+        if (!template) return;
+        const favorite = !template.favorite;
+        try {
+          await db.templates.put({ ...template, favorite });
+          set((draft) => {
+            const entry = draft.templates.find((item) => item.id === tplId);
+            if (entry) entry.favorite = favorite;
+          });
+        } catch (err) {
+          setSaveState('error', describeDbError(err));
+        }
       },
 
       importTemplate: async (tpl) => {
-        await db.templates.put(structuredClone(tpl));
+        const safeTemplate = sanitizeTemplate(tpl);
+        if (!safeTemplate) throw new Error('模板数据不完整，无法导入');
+        setSaveState('saving');
+        try {
+          await db.templates.put(structuredClone(safeTemplate));
+          setSaveState('saved');
+        } catch (err) {
+          setSaveState('error', describeDbError(err));
+          throw err;
+        }
         set((d) => {
-          d.templates.push(tpl);
+          d.templates.push(safeTemplate);
         });
       },
 
@@ -635,8 +1054,11 @@ export const usePressStore = create<PressState>()(
           ...BUILTIN_FONTS.map((f) => f.id),
           ...s.customFonts.map((f) => f.id),
         ]);
-        const { sanitizedStyle, missing } = detectMissingFonts(merged.style, available);
+        // 模板可能来自别人分享的文件：套用前再归一一次，颜色、id、数值都收敛到安全范围
+        const normalized = sanitizeStyle(merged.style);
+        const { sanitizedStyle, missing } = detectMissingFonts(normalized, available);
 
+        pushUndo({ kind: 'style', bookId: book.id, style: book.style, decorLayers: book.decorLayers, label: '套用模板' });
         set((d) => {
           const b = d.books.find((x) => x.id === d.activeBookId);
           if (b) {
@@ -655,10 +1077,51 @@ export const usePressStore = create<PressState>()(
         });
       },
 
-      addLocalFont: (font) => {
+      addLocalFont: async (font, bytes) => {
+        const descriptor = sanitizeFontDescriptor(font);
+        if (!descriptor) return;
+        if (bytes) {
+          setSaveState('saving');
+          try {
+            await db.assets.put({
+              id: descriptor.id,
+              name: descriptor.displayName,
+              mimeType: 'font/ttf',
+              kind: 'font',
+              blob: new Blob([bytes], { type: 'font/ttf' }),
+              meta: JSON.stringify(descriptor),
+              createdAt: Date.now(),
+            });
+            setSaveState('saved');
+          } catch (err) {
+            setSaveState('error', describeDbError(err));
+            throw err;
+          }
+        }
         set((d) => {
-          d.customFonts.push(font);
+          if (!d.customFonts.some((item) => item.id === descriptor.id)) d.customFonts.push(descriptor);
         });
+      },
+
+      loadLocalFonts: async () => {
+        try {
+          const rows = await db.assets.where('kind').equals('font').toArray();
+          const out: Array<{ descriptor: FontDescriptor; bytes: ArrayBuffer }> = [];
+          for (const row of rows) {
+            const descriptor = fontDescriptorFromRow(row);
+            if (!descriptor) continue;
+            const bytes = await row.blob.arrayBuffer();
+            try {
+              out.push({ descriptor: { ...descriptor, cssClass: descriptor.id, typstFamily: readFontFamily(bytes) }, bytes });
+            } catch {
+              // Legacy uploads may contain files that cannot be loaded by Typst.
+            }
+          }
+          set((draft) => { draft.customFonts = out.map(({ descriptor }) => descriptor); });
+          return out;
+        } catch {
+          return [];
+        }
       },
 
       setMode: (mode) => {

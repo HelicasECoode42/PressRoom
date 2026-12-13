@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r scripts/requirements-e2e.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: Browser workflows
+        env:
+          PRESSROOM_BROWSER: chromium
+          PRESSROOM_TEST_PDF: '1'
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 5187 --strictPort &
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:5187/ -o /dev/null; then break; fi
+            sleep 1
+          done
+          npm run test:e2e

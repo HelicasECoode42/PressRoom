@@ -7,3 +7,16 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 *.log
+
+# 构建缓存（不要入库：会随每次 tsc 变动产生噪音 diff）
+*.tsbuildinfo
+
+# 编辑器/扩展在本机生成的运行时残留（含本机绝对路径，不应随仓库分发）
+.github/modernize/
+
+# 测试与工具产物
+__pycache__/
+*.pyc
+.pytest_cache/
+playwright-report/
+test-results/

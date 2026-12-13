@@ -15,14 +15,21 @@ import {
   Plus,
   Sparkles,
   Trash2,
+  Undo2,
   Users,
-  Wand2,
 } from 'lucide-react';
 import { usePressStore } from './app/usePressStore';
-import { BINDING_MIN_INSIDE_MM, calculateGridMetrics, estimateSpineMm } from './core/grid/gridCalculator';
+import {
+  BINDING_MIN_INSIDE_MM,
+  PAPER_RECOMMENDED_MARGINS,
+  calculateGridMetrics,
+} from './core/grid/gridCalculator';
+import { pageViews } from './core/grid/pageViews';
 import {
   BUILTIN_FONTS,
   PAGE_MASTER_META,
+  createDualColumnStyle,
+  createEditorialSansStyle,
   createRouteModernStyle,
   createStandardStyle,
   getChapterLinkedMasterClasses,
@@ -30,20 +37,40 @@ import {
 import type {
   AlignMode,
   BindingType,
+  BookProject,
   CanvasEditMode,
+  ContentBlock,
   HeaderLineStyle,
   PageMasterClass,
   PageNumFormat,
   PageNumPosition,
+  PaperSize,
+  TemplateId,
   TextRoleId,
 } from './core/schema/types';
-import { inspectBlocksGB15834, type CleanIssue } from './core/text/textCleaner';
+import { inspectBlocksGB15834 } from './core/text/textCleaner';
+import { countBodyWords } from './core/text/wordCount';
 import { generateTypstSource } from './core/typst/generator';
-import { compileTypstToPdf, rasterizeImageWithOpacity, registerLocalFontBuffer } from './engine/typstCompiler';
+import {
+  clearLocalCompilerFonts,
+  compileTypstToPdf,
+  ensureBuiltinFontsLoaded,
+  rasterizeImageWithOpacity,
+  registerLocalFontBuffer,
+} from './engine/typstCompiler';
+import { clearLocalPreviewFonts, mountLocalPreviewFont, readFontFamily } from './engine/localFonts';
 import { db } from './infra/db';
-import { exportTypstProjectZip, triggerBlobDownload } from './infra/exporters';
-import { BookSpreadCanvas, type BlockLocation, type PaginatedChapterStart } from './ui/BookSpreadCanvas';
+import { exportTypstProjectZip } from './infra/exporters';
+import { exportProjectBackup, importProjectBackup } from './infra/backup';
+import { sanitizeFilename, sanitizeSvgMarkup } from './core/schema/sanitize';
+import { BookSpreadCanvas } from './ui/BookSpreadCanvas';
+import type { BlockLocation, PaginatedChapterStart } from './ui/book/useBookPagination';
+import type { PageTurnSignal } from './ui/book/usePageTurn';
 import { BookshelfDrawer } from './ui/BookshelfDrawer';
+import { AuditPanel, type LocatedIssue } from './ui/AuditPanel';
+import { PdfProofDialog } from './ui/PdfProofDialog';
+import { ChapterDetails } from './ui/ChapterDetails';
+import { ConfirmDialog } from './ui/ConfirmDialog';
 import { ImportModal } from './ui/ImportModal';
 import { OnboardingModal } from './ui/OnboardingModal';
 import { TemplateVaultModal } from './ui/TemplateVaultModal';
@@ -64,7 +91,7 @@ const ROLE_LABELS: Record<TextRoleId, string> = {
 };
 
 const EDIT_MODES: Array<{ id: CanvasEditMode; label: string; hint: string }> = [
-  { id: 'preview', label: '纯预览', hint: '只读审版，防误触（支持 ← → 翻页）' },
+  { id: 'preview', label: '纯预览', hint: '浏览器编辑预览，支持 ← → 翻页。印刷版请查看 PDF 校样。' },
   { id: 'text', label: '改文字', hint: '点段落展开 **加粗**/[^1]，回车拆段、退格合并自动前补' },
   { id: 'spacing', label: '调间距', hint: '60fps 上下拉动段落间/转场蓝色条，松手自动重排' },
   { id: 'decor', label: '调装饰', hint: '文字层彻底穿透，水印在文字下方也能直接拖' },
@@ -77,6 +104,13 @@ const TAB_LIST = [
   ['decor', '装饰图'],
 ] as const;
 
+const QUICK_TEMPLATES = {
+  standard: { name: '素净小说', create: createStandardStyle },
+  'route-modern': { name: '现代路线志', create: createRouteModernStyle },
+  'editorial-sans': { name: '极简杂志', create: createEditorialSansStyle },
+  'dual-column': { name: '双栏轻刊', create: createDualColumnStyle },
+} satisfies Record<TemplateId, { name: string; create: typeof createStandardStyle }>;
+
 export default function App() {
   const store = usePressStore();
   const {
@@ -88,6 +122,11 @@ export default function App() {
     activeChapterId,
     customFonts,
     missingFontNotices,
+    saveState,
+    saveError,
+    hydrateError,
+    undoStack,
+    hydrated,
   } = store;
 
   const [shelfOpen, setShelfOpen] = useState(false);
@@ -106,13 +145,14 @@ export default function App() {
   const [totalSpreads, setTotalSpreads] = useState(3);
   const [totalPages, setTotalPages] = useState(6);
   const [chapterStarts, setChapterStarts] = useState<PaginatedChapterStart[]>([]);
-  const [blockLocations, setBlockLocations] = useState<Record<string, BlockLocation>>({});
-  const [pageTurnSignal, setPageTurnSignal] = useState<{ dir: number; trigger: 'pointer' | 'keyboard'; seq: number }>({
-    dir: 0,
+  const [blockLocations, setBlockLocations] = useState<Record<string, BlockLocation[]>>({});
+  const [pageTurnSignal, setPageTurnSignal] = useState<PageTurnSignal>({
     trigger: 'pointer',
     seq: 0,
   });
-  const [highlightBlockSignal, setHighlightBlockSignal] = useState<{ blockId: string; seq: number } | null>(null);
+  const [highlightBlockSignal, setHighlightBlockSignal] = useState<{ blockId: string; sliceStart: number; seq: number } | null>(null);
+  const [selectedAuditIssue, setSelectedAuditIssue] = useState<string | null>(null);
+  const [fixingPunctuation, setFixingPunctuation] = useState(false);
 
   const [inspTab, setInspTab] = useState<'layout' | 'chrome' | 'roles' | 'decor'>('layout');
   const [activeRole, setActiveRole] = useState<TextRoleId>('body');
@@ -122,7 +162,34 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [compilingPdf, setCompilingPdf] = useState(false);
   const [compilingMsg, setCompilingMsg] = useState('');
+  const [pdfProof, setPdfProof] = useState<{ blob: Blob; filename: string } | null>(null);
   const [decorUploadUrls, setDecorUploadUrls] = useState<Record<string, string>>({});
+  const [pendingDeleteChapter, setPendingDeleteChapter] = useState<{ id: string; title: string } | null>(null);
+
+  // 装饰图 / 字体的 object URL 需要显式回收，否则每导一次图就泄漏一块内存
+  const objectUrlsRef = useRef<string[]>([]);
+  const trackObjectUrl = useCallback((url: string) => {
+    objectUrlsRef.current.push(url);
+    return url;
+  }, []);
+  useEffect(() => {
+    const urls = objectUrlsRef.current;
+    return () => {
+      for (const url of urls) URL.revokeObjectURL(url);
+      urls.length = 0;
+    };
+  }, []);
+
+  const handleUndo = useCallback(async () => {
+    const label = await usePressStore.getState().undoLastEdit();
+    if (label) {
+      setToast(`已撤销：${label}`);
+      window.setTimeout(() => setToast((cur) => (cur.startsWith('已撤销：') ? '' : cur)), 2400);
+    } else {
+      setToast('没有可撤销的操作');
+      window.setTimeout(() => setToast((cur) => (cur === '没有可撤销的操作' ? '' : cur)), 2000);
+    }
+  }, []);
 
   // 共用滑动胶囊 Refs
   const tplGroupRef = useRef<HTMLDivElement | null>(null);
@@ -142,22 +209,76 @@ export default function App() {
   const drawerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    void store.hydrate();
-    // 从 IndexedDB 恢复已导入的装饰图片素材
-    void db.assets
-      .where('kind')
-      .equals('image')
-      .toArray()
-      .then((rows) => {
-        if (rows.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      await store.hydrate();
+      // 从 IndexedDB 恢复已导入的装饰图片素材
+      const imageRows = await db.assets
+        .where('kind')
+        .equals('image')
+        .toArray()
+        .catch(() => []);
+      if (!cancelled && imageRows.length > 0) {
         const map: Record<string, string> = {};
-        for (const row of rows) {
-          map[row.id] = URL.createObjectURL(row.blob);
+        for (const row of imageRows) {
+          map[row.id] = trackObjectUrl(URL.createObjectURL(row.blob));
         }
         setDecorUploadUrls((prev) => ({ ...map, ...prev }));
-      })
-      .catch(() => {});
+      }
+      // 本地字体要在刷新后重新挂载，否则导出 PDF 会静默回退到内置字体
+      const fonts = await store.loadLocalFonts();
+      for (const item of fonts) {
+        if (cancelled) break;
+        try {
+          await mountLocalPreviewFont(item.descriptor, item.bytes);
+          await registerLocalFontBuffer(item.bytes);
+        } catch {
+          // 单个字体损坏不应该阻断其他字体挂载
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  // 关闭页面前提醒：保存出错，或还有正在编辑、尚未提交到状态里的段落
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      const state = usePressStore.getState();
+      const editing =
+        document.activeElement instanceof HTMLElement && document.activeElement.isContentEditable;
+      if (state.saveState === 'error' || state.saveState === 'saving' || editing) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
+
+  // 多标签页同时编辑同一本书会互相覆盖：保存后广播，收到的标签页给出提示
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('pressroom-book-sync');
+    channel.onmessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; bookId?: string } | null;
+      if (!data || data.type !== 'book-updated') return;
+      if (data.bookId === usePressStore.getState().activeBookId) {
+        const msg = '另一个标签页已保存这本书。这里的旧版本会被阻止覆盖已保存的书稿。';
+        setToast(msg);
+        window.setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 4000);
+      }
+    };
+    return () => channel.close();
+  }, []);
+
+  useEffect(() => {
+    if (saveState !== 'saved' || typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('pressroom-book-sync');
+    channel.postMessage({ type: 'book-updated', bookId: activeBookId });
+    channel.close();
+  }, [saveState, activeBookId]);
 
   useEffect(() => {
     document.body.dataset.mode = mode;
@@ -168,31 +289,41 @@ export default function App() {
     [books, activeBookId],
   );
   const activeChapter = activeBook.chapters[activeChapterId] ?? activeBook.chapters[activeBook.chapterOrder[0]];
+  const wordCounts = useMemo(() => {
+    const byChapter = new Map<string, number>();
+    let total = 0;
+    for (const chapterId of activeBook.chapterOrder) {
+      const count = countBodyWords(blocksMap[chapterId] ?? []);
+      byChapter.set(chapterId, count);
+      total += count;
+    }
+    return { byChapter, total };
+  }, [activeBook.chapterOrder, blocksMap]);
 
   // 分章计算国标检查问题，附带章节名、物理页码与对页索引，支持点击一键回跳定位
   const locatedIssues = useMemo(() => {
-    const out: Array<
-      CleanIssue & {
-        chapterId: string;
-        chapterTitle: string;
-        pageNumber?: number;
-        spreadIndex?: number;
-        excerpt: string;
-      }
-    > = [];
+    const out: LocatedIssue[] = [];
     for (const chId of activeBook.chapterOrder) {
       const ch = activeBook.chapters[chId];
       const blocks = blocksMap[chId] ?? [];
-      const found = inspectBlocksGB15834(blocks);
+      const blockOrder = new Map(blocks.map((block, index) => [block.id, index]));
+      const found = inspectBlocksGB15834(blocks).sort((left, right) =>
+        (blockOrder.get(left.blockId) ?? 0) - (blockOrder.get(right.blockId) ?? 0) ||
+        (left.offset ?? 0) - (right.offset ?? 0),
+      );
       for (const iss of found) {
-        const loc = blockLocations[iss.blockId];
+        const slices = blockLocations[iss.blockId] ?? [];
+        const offset = iss.offset ?? 0;
+        const loc = slices.find((slice) => slice.sliceStart <= offset && offset < slice.sliceEnd) ?? slices[0];
+        const excerptStart = Math.max(0, offset - 12);
         out.push({
           ...iss,
           chapterId: chId,
           chapterTitle: ch?.title ?? '未命名章节',
           pageNumber: loc?.pageNumber,
           spreadIndex: loc?.spreadIndex,
-          excerpt: iss.before.length > 36 ? `${iss.before.slice(0, 36)}…` : iss.before,
+          sliceStart: loc?.sliceStart ?? 0,
+          excerpt: `${excerptStart > 0 ? '…' : ''}${iss.before.slice(excerptStart, excerptStart + 36)}${iss.before.length > excerptStart + 36 ? '…' : ''}`,
         });
       }
     }
@@ -204,7 +335,6 @@ export default function App() {
   const activeDecor =
     activeBook.decorLayers.find((l) => l.id === activeDecorId) ?? activeBook.decorLayers[0] ?? null;
   const activeRoleToken = activeBook.style.roles[activeRole];
-  const estSpine = estimateSpineMm(totalPages, activeBook.style.paper.paperType, activeBook.style.paper.paperWeightGsm);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -257,14 +387,13 @@ export default function App() {
     (nextIdx: number, trigger: 'pointer' | 'keyboard' = 'pointer') => {
       const clamped = Math.max(0, Math.min(totalSpreads - 1, nextIdx));
       if (clamped === spread) return;
-      const dir = clamped > spread ? 1 : -1;
       setSpread(clamped);
-      setPageTurnSignal((s) => ({ dir, trigger, seq: s.seq + 1 }));
+      setPageTurnSignal((s) => ({ trigger, seq: s.seq + 1 }));
     },
     [spread, totalSpreads],
   );
 
-  // 键盘左右翻页 + Esc 关闭抽屉
+  // 键盘左右翻页 + Ctrl/Cmd+Z 撤销 + Esc 关闭抽屉
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && leftDrawer) {
@@ -272,20 +401,28 @@ export default function App() {
         return;
       }
       const el = document.activeElement as HTMLElement | null;
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+      if (guideOpen || vaultOpen || shelfOpen || importOpen) return;
+      const typing = !!el && (el.matches('input, textarea, select') || el.isContentEditable);
+      const isUndo = (e.key === 'z' || e.key === 'Z') && (e.metaKey || e.ctrlKey) && !e.shiftKey;
+      if (isUndo && !typing) {
+        e.preventDefault();
+        void handleUndo();
+        return;
+      }
+      if (typing) return;
       if (e.key === 'ArrowLeft') goSpread(spread - 1, 'keyboard');
       if (e.key === 'ArrowRight') goSpread(spread + 1, 'keyboard');
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [goSpread, leftDrawer, spread]);
+  }, [goSpread, handleUndo, leftDrawer, spread, guideOpen, vaultOpen, shelfOpen, importOpen]);
 
   const handlePaginationComputed = useCallback(
     (info: {
       totalPhysicalPages: number;
       totalSpreads: number;
       chapterStarts: PaginatedChapterStart[];
-      blockLocations: Record<string, BlockLocation>;
+      blockLocations: Record<string, BlockLocation[]>;
     }) => {
       setTotalPages(info.totalPhysicalPages);
       setTotalSpreads(info.totalSpreads);
@@ -296,65 +433,163 @@ export default function App() {
     [],
   );
 
-  const handleSwitchQuickTemplate = (tplId: 'standard' | 'route-modern') => {
+  const handleSwitchQuickTemplate = (tplId: TemplateId) => {
     if (activeBook.style.templateId === tplId) return;
-    const nextStyle = tplId === 'standard' ? createStandardStyle() : createRouteModernStyle();
+    const prevPaper = activeBook.style.paper;
+    const template = QUICK_TEMPLATES[tplId];
+    const nextStyle = template.create();
+
     nextStyle.headerFooter.headerEven = activeBook.meta.title;
+    // 切换版式时保留用户已选的开本、折页、自定义尺寸与装订方式（仅同步栏数与纸色）
+    nextStyle.paper = {
+      ...prevPaper,
+      paperBgPreview: nextStyle.paper.paperBgPreview,
+      columns: tplId === 'dual-column' ? 2 : 1,
+    };
+
     store.updateStyle((s) => {
       Object.assign(s, nextStyle);
     });
-    if (activeDecor) {
+    if (activeDecor && activeDecor.assetId.startsWith('builtin:')) {
       store.updateDecorLayer(activeDecor.id, {
         assetId: tplId === 'route-modern' ? 'builtin:route-badge' : 'builtin:botanical',
         zLayer: tplId === 'route-modern' ? 'overlay' : 'underlay',
         opacity: tplId === 'route-modern' ? 0.8 : 0.16,
       });
     }
-    notify(`已切换风格：${tplId === 'standard' ? '素净小说' : '现代路线志'}`);
+    notify(`已切换版式：${template.name}`);
+  };
+
+  const handleSelectPaperSize = (size: PaperSize) => {
+    if (size === activeBook.style.paper.size) return;
+    store.updateStyle((s) => {
+      s.paper.size = size;
+      if (size === 'fold') {
+        s.paper.foldPanels = s.paper.foldPanels ?? 3;
+        s.paper.foldSheetMm = s.paper.foldSheetMm ?? { width: 297, height: 210 };
+      }
+      if (size === 'custom') {
+        s.paper.customMm = s.paper.customMm ?? { width: 140, height: 210 };
+      } else {
+        const rec = PAPER_RECOMMENDED_MARGINS[size];
+        s.margins.topMm = rec.topMm;
+        s.margins.bottomMm = rec.bottomMm;
+        s.margins.insideMm = rec.insideMm;
+        s.margins.outsideMm = rec.outsideMm;
+        s.roles.body.fontSizePt = rec.fontSizePt;
+      }
+    });
+    if (size === 'fold') setSinglePage(false);
+    const labelMap: Record<PaperSize, string> = {
+      a5: 'A5 (148×210mm)',
+      b6: 'B6 (128×182mm)',
+      a6: 'A6 (105×148mm)',
+      b5: 'B5 (182×257mm)',
+      fold: `${activeBook.style.paper.foldPanels ?? 3} 折页展开`,
+      custom: '自定义开本',
+    };
+    notify(`已切换开本：${labelMap[size]}`);
+  };
+
+  const toggleSinglePage = () => {
+    const views = pageViews(activeBook.style.toc, 1, singlePage);
+    const nextViews = pageViews(activeBook.style.toc, 1, !singlePage);
+    const visiblePage = spread < views.frontViews
+      ? (singlePage ? spread + 1 : 1)
+      : Math.min(totalPages, views.frontPages + views.bodyIndex(spread) + (singlePage ? 1 : 2));
+    setSpread(nextViews.viewForPage(Math.max(1, visiblePage)));
+    setSinglePage(!singlePage);
   };
 
   const handleUploadLocalFont = async (file?: File) => {
     if (!file) return;
-    const buf = await file.arrayBuffer();
-    await registerLocalFontBuffer(buf);
-    const fontName = file.name.replace(/\.(ttf|otf|woff2)$/i, '');
-    const id = `local-${Date.now()}`;
-    store.addLocalFont({
-      id,
-      displayName: `${fontName}（本地）`,
-      typstFamily: fontName,
-      cssClass: 'font-serif-sc',
-      pool: 'user-uploaded',
-      note: '仅本机渲染',
-      sample: '本地自定义字体已挂载',
-    });
-    store.updateRole(activeRole, { fontId: id });
-    notify(`已挂载本地字体：${fontName}`);
+    if (!/\.(ttf|otf)$/i.test(file.name)) {
+      notify('请选择 .ttf / .otf 字体文件');
+      return;
+    }
+    if (file.size > 40 * 1024 * 1024) {
+      notify('字体文件超过 40MB，请换一个精简字重的版本');
+      return;
+    }
+    try {
+      const buf = await file.arrayBuffer();
+      const fontName = readFontFamily(buf);
+      const id = `local-${crypto.randomUUID()}`;
+      // 连同字体二进制一起入库：刷新页面后重新挂载，导出 PDF 才不会静默回退到内置字体
+      const descriptor = {
+          id,
+          displayName: `${fontName}（本地）`,
+          typstFamily: fontName,
+          cssClass: id,
+          pool: 'user-uploaded' as const,
+          note: '仅本机渲染',
+          sample: '本地自定义字体已挂载',
+      };
+      await mountLocalPreviewFont(descriptor, buf);
+      await store.addLocalFont(descriptor, buf);
+      await registerLocalFontBuffer(buf);
+      store.updateRole(activeRole, { fontId: id });
+      notify(`已挂载本地字体：${fontName}（已存入本机，刷新后仍可用）`);
+    } catch (err) {
+      notify(`字体挂载失败：${err instanceof Error ? err.message : '文件可能不是有效的字体'}`);
+    }
   };
 
   // 支持一次批量导入多张装饰图片（持久存入 IndexedDB，不覆盖已有图层）
   const handleUploadDecorImages = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
+    const ALLOWED_IMAGE = /^image\/(png|jpeg|webp|gif|svg\+xml)$/;
+    const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
     let lastCreatedId: string | null = null;
     const baseCount = activeBook.decorLayers.length;
+    let skipped = 0;
+    let created = 0;
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
+      if (!ALLOWED_IMAGE.test(file.type) || file.size > MAX_IMAGE_BYTES) {
+        skipped += 1;
+        continue;
+      }
       const now = Date.now() + i;
       const assetId = `img-${now}-${Math.random().toString(36).slice(2, 5)}`;
       const layerId = `decor-${now}-${Math.random().toString(36).slice(2, 5)}`;
-      const objectUrl = URL.createObjectURL(file);
+      const safeBlob: Blob =
+        file.type === 'image/svg+xml'
+          ? new Blob([sanitizeSvgMarkup(await file.text())], { type: 'image/svg+xml' })
+          : file;
+      const objectUrl = URL.createObjectURL(safeBlob);
 
-      await db.assets.put({
-        id: assetId,
-        name: file.name,
-        mimeType: file.type || 'image/png',
-        kind: 'image',
-        blob: file,
-        createdAt: now,
-      });
+      try {
+        const image = new Image();
+        image.src = objectUrl;
+        await image.decode();
+        if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth * image.naturalHeight > 32_000_000) {
+          throw new Error('图片尺寸超过 3200 万像素');
+        }
+        await db.assets.put({
+          id: assetId,
+          name: file.name,
+          mimeType: file.type || 'image/png',
+          kind: 'image',
+          blob: safeBlob,
+          width: image.naturalWidth,
+          height: image.naturalHeight,
+          createdAt: now,
+        });
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        notify(
+          `装饰图没有存进本地库：${
+            err instanceof Error && /quota/i.test(err.message)
+              ? '浏览器本地空间不足，请先导出备份并清理不用的图片'
+              : '写入失败'
+          }`,
+        );
+        break;
+      }
 
-      setDecorUploadUrls((prev) => ({ ...prev, [assetId]: objectUrl }));
+      setDecorUploadUrls((prev) => ({ ...prev, [assetId]: trackObjectUrl(objectUrl) }));
       store.addDecorLayer({
         id: layerId,
         name: file.name.replace(/\.[^.]+$/, ''),
@@ -362,32 +597,58 @@ export default function App() {
         visible: true,
         locked: false,
         zLayer: 'overlay',
-        zIndex: baseCount + i + 1,
-        xPct: Math.min(72, 18 + ((baseCount + i) % 5) * 12),
-        yPct: Math.min(74, 14 + ((baseCount + i) % 4) * 14),
+        zIndex: baseCount + created + 1,
+        xPct: Math.min(72, 18 + ((baseCount + created) % 5) * 12),
+        yPct: Math.min(74, 14 + ((baseCount + created) % 4) * 14),
         sizeMm: 30,
         rotationDeg: 0,
         opacity: 0.78,
         scope: { masterClasses: ['chapter-opener', 'body-odd'] },
       });
       lastCreatedId = layerId;
+      created += 1;
     }
 
     if (lastCreatedId) setActiveDecorId(lastCreatedId);
     store.setMode('decor');
     setInspTab('decor');
-    notify(`已新增 ${files.length} 张装饰图，可直接在书页拖拽移动或拉右下角缩放`);
+    const skipNote = skipped > 0 ? `，已跳过 ${skipped} 个不支持或超过 12MB 的文件` : '';
+    if (created > 0) {
+      notify(`已新增 ${created} 张装饰图，可直接在书页拖拽移动或拉右下角缩放${skipNote}`);
+    } else if (skipped > 0) {
+      notify(`没有可用的图片：仅支持 PNG / JPG / WebP / GIF / SVG，且单个不超过 12MB`);
+    }
   };
+
+  const auditIssueKey = (issue: (typeof locatedIssues)[number]) =>
+    JSON.stringify([issue.chapterId, issue.blockId, issue.ruleCode, issue.offset]);
 
   // 点击检查条目：跳转至对应页、切到改文字模式并闪烁定位该段
   const handleJumpToIssue = (iss: (typeof locatedIssues)[number]) => {
+    setSelectedAuditIssue(auditIssueKey(iss));
     store.setActiveChapter(iss.chapterId);
     store.setMode('text');
     if (typeof iss.spreadIndex === 'number') {
       goSpread(iss.spreadIndex, 'pointer');
     }
-    setHighlightBlockSignal((prev) => ({ blockId: iss.blockId, seq: (prev?.seq ?? 0) + 1 }));
+    setHighlightBlockSignal((prev) => ({ blockId: iss.blockId, sliceStart: iss.sliceStart, seq: (prev?.seq ?? 0) + 1 }));
     notify(`已定位至「${iss.chapterTitle}」${iss.pageNumber ? `第 ${iss.pageNumber} 页` : ''}`);
+  };
+
+  const auditIndex = locatedIssues.findIndex((issue) =>
+    auditIssueKey(issue) === selectedAuditIssue,
+  );
+  const batchFixCount = locatedIssues.filter((issue) => issue.batchSafe).length;
+  const handleBatchFix = async () => {
+    setFixingPunctuation(true);
+    try {
+      const changed = await store.fixBookPunctuation();
+      notify(`已批量修复 ${changed} 段的标点或空格`);
+    } catch {
+      notify('保存失败，批量修复未写入');
+    } finally {
+      setFixingPunctuation(false);
+    }
   };
 
   // 单条检查问题一键修复
@@ -395,7 +656,7 @@ export default function App() {
     if (iss.after === iss.before) return;
     const chBlocks = [...(blocksMap[iss.chapterId] ?? [])];
     const idx = chBlocks.findIndex((b) => b.id === iss.blockId);
-    if (idx < 0) return;
+    if (idx < 0 || chBlocks[idx].raw !== iss.before) return;
     chBlocks[idx] = { ...chBlocks[idx], raw: iss.after };
     store.setChapterBlocks(iss.chapterId, chBlocks);
     notify(`已修复 ${iss.ruleCode}`);
@@ -439,43 +700,85 @@ export default function App() {
     notify(cleaned > 0 ? `已清理全书 ${cleaned} 处多余空格与空行并自动重排` : '全书已干净，无多余空格或空行');
   };
 
-  const buildDecorExportAssets = async () => {
+  const captureExport = () => {
+    // Text and metadata inputs commit on blur, including when export is triggered by keyboard.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    const current = usePressStore.getState();
+    const book = current.books.find((item) => item.id === current.activeBookId);
+    if (!book) throw new Error('当前书稿尚未打开');
+    return {
+      book,
+      blocks: current.blocksMap,
+      fontNames: Object.fromEntries(current.customFonts.map((font) => [font.id, font.typstFamily])),
+    };
+  };
+
+  const buildDecorExportAssets = async (
+    book: BookProject,
+    blocks: Record<string, ContentBlock[]>,
+  ) => {
     const shadowFiles: Record<string, Uint8Array> = {};
     const decorFileMap: Record<string, string> = {};
     const zipBlobs: Record<string, { ext: string; bytes: Uint8Array }> = {};
+    const blockImageMap: Record<string, string> = {};
+    const blockImageBlobs: Record<string, { ext: string; bytes: Uint8Array }> = {};
 
-    for (const layer of activeBook.decorLayers) {
+    for (const layer of book.decorLayers) {
       if (!layer.visible) continue;
+      if (layer.assetId.startsWith('builtin:')) continue;
       const url = decorUploadUrls[layer.assetId];
-      if (!url) continue;
+      if (!url) throw new Error(`缺少装饰素材「${layer.id}」`);
       const pngBytes = await rasterizeImageWithOpacity(url, layer.opacity);
-      if (pngBytes) {
-        const relPath = `decor/${layer.id}.png`;
+      if (!pngBytes) throw new Error(`装饰素材「${layer.id}」无法转换为印刷图片`);
+      const relPath = `decor/${layer.id}.png`;
+      shadowFiles[`/${relPath}`] = pngBytes;
+      decorFileMap[layer.id] = relPath;
+      zipBlobs[layer.id] = { ext: 'png', bytes: pngBytes };
+    }
+
+    for (const chId of book.chapterOrder) {
+      for (const blk of blocks[chId] ?? []) {
+        if (blk.type !== 'image' || !blk.assetId) continue;
+        const url = decorUploadUrls[blk.assetId];
+        if (!url) continue;
+        const pngBytes = await rasterizeImageWithOpacity(url, 1);
+        if (!pngBytes) continue;
+        const relPath = `images/${blk.id}.png`;
         shadowFiles[`/${relPath}`] = pngBytes;
-        decorFileMap[layer.id] = relPath;
-        zipBlobs[layer.id] = { ext: 'png', bytes: pngBytes };
+        blockImageMap[blk.id] = relPath;
+        blockImageBlobs[blk.id] = { ext: 'png', bytes: pngBytes };
       }
     }
-    return { shadowFiles, decorFileMap, zipBlobs };
+    return { shadowFiles, decorFileMap, zipBlobs, blockImageMap, blockImageBlobs };
   };
 
   const handleExportTypZip = async () => {
-    const { zipBlobs } = await buildDecorExportAssets();
-    await exportTypstProjectZip(activeBook, blocksMap, true, zipBlobs);
-    notify('已导出含装饰图的 .typ 源码工程包');
+    try {
+      const { book, blocks, fontNames } = captureExport();
+      const { zipBlobs, blockImageBlobs } = await buildDecorExportAssets(book, blocks);
+      await exportTypstProjectZip(book, blocks, true, zipBlobs, fontNames, blockImageBlobs);
+      notify('已导出含装饰图的 .typ 源码工程包');
+    } catch (err) {
+      notify(`导出源码包失败：${err instanceof Error ? err.message : '未知错误'}`);
+    }
   };
 
   const handleExportPdf = async () => {
     setCompilingPdf(true);
-    setCompilingMsg('准备装饰资源…');
+    setCompilingMsg('准备装饰资源与内置字体…');
     try {
-      const { shadowFiles, decorFileMap } = await buildDecorExportAssets();
-      const customFontNames: Record<string, string> = {};
-      for (const f of customFonts) customFontNames[f.id] = f.typstFamily;
-      const typSource = generateTypstSource(activeBook, blocksMap, {
+      const { book, blocks, fontNames } = captureExport();
+      const usedFontIds = Array.from(new Set(Object.values(book.style.roles).map((role) => role.fontId)));
+      const { loadedFamilies, failedLabels: fallbackFonts } = await ensureBuiltinFontsLoaded(
+        usedFontIds,
+        (m) => setCompilingMsg(m),
+      );
+      const { shadowFiles, decorFileMap, blockImageMap } = await buildDecorExportAssets(book, blocks);
+      const typSource = generateTypstSource(book, blocks, {
         includeBleed: true,
-        customFontNames,
+        customFontNames: { ...loadedFamilies, ...fontNames },
         decorFileMap,
+        blockImageMap,
       });
       const pdfBytes = await compileTypstToPdf(typSource, {
         shadowFiles,
@@ -483,14 +786,61 @@ export default function App() {
       });
       const copy = new Uint8Array(pdfBytes.byteLength);
       copy.set(pdfBytes);
-      triggerBlobDownload(new Blob([copy], { type: 'application/pdf' }), `${activeBook.meta.title || 'book'}-print.pdf`);
-      notify('已导出含中文字体与装饰图层的送印 PDF');
+      setPdfProof({
+        blob: new Blob([copy], { type: 'application/pdf' }),
+        filename: `${sanitizeFilename(book.meta.title, 'book')}-print.pdf`,
+      });
+      if (fallbackFonts.length > 0) {
+        notify(`未能在线拉取 ${fallbackFonts.join('、')}，本次已回退为默认宋体；可挂载本地 .ttf/.otf 离线使用`);
+      }
     } catch (err) {
       notify(`PDF 编译失败（可先点 .typ 导出源码包）：${err instanceof Error ? err.message : ''}`);
     } finally {
       setCompilingPdf(false);
       setCompilingMsg('');
     }
+  };
+
+  /** 导出工程备份：书稿 + 全部章节块 + 模板 + 装饰资源，换电脑时靠它搬回原样 */
+  const handleBackup = async () => {
+    try {
+      const current = usePressStore.getState();
+      await exportProjectBackup(
+        [...current.books, ...current.trashedBooks], current.activeBookId,
+        current.blocksMap, current.templates, current.customFonts, current.pendingChapterRows(),
+      );
+      notify('已导出工程备份，请保存好这个 .zip');
+    } catch (err) {
+      notify(`导出备份失败：${err instanceof Error ? err.message : '未知错误'}`);
+    }
+  };
+
+  const handleRestore = async (file: File) => {
+    const result = await importProjectBackup(file);
+    await store.hydrate();
+    clearLocalCompilerFonts();
+    clearLocalPreviewFonts();
+    // 备份里带着字体二进制：恢复后立刻重新挂载，避免导出 PDF 时字形变了
+    const fonts = await store.loadLocalFonts();
+    for (const item of fonts) {
+      try {
+        await mountLocalPreviewFont(item.descriptor, item.bytes);
+        await registerLocalFontBuffer(item.bytes);
+      } catch {
+        // 单个字体损坏不影响其余素材
+      }
+    }
+    const imageRows = await db.assets
+      .where('kind')
+      .equals('image')
+      .toArray()
+      .catch(() => []);
+    for (const url of objectUrlsRef.current.splice(0)) URL.revokeObjectURL(url);
+    const map: Record<string, string> = {};
+    for (const row of imageRows) map[row.id] = trackObjectUrl(URL.createObjectURL(row.blob));
+    setDecorUploadUrls(map);
+    await store.cleanupOrphanAssets();
+    notify(`已恢复 ${result.books.length} 本书、${result.assetCount} 个素材`);
   };
 
   const toggleDecorMasterClass = (mc: PageMasterClass) => {
@@ -504,25 +854,37 @@ export default function App() {
     });
   };
 
-  const hasRedAudit =
-    grid.insideUnsafe ||
-    activeBook.decorLayers.some(
-      (l) => l.visible && (l.xPct < 5 || l.xPct > 84 || l.yPct < 5 || l.yPct > 86),
-    ) ||
-    locatedIssues.some((i) => i.severity === 'error');
+  const hasUnsafeDecor = activeBook.decorLayers.some(
+    (layer) => layer.visible && (layer.xPct < 5 || layer.xPct > 84 || layer.yPct < 5 || layer.yPct > 86),
+  );
+  const hasRedAudit = grid.insideUnsafe || hasUnsafeDecor || locatedIssues.some((issue) => issue.severity === 'error');
   const hasYellowAudit = locatedIssues.length > 0 || grid.outsideUnsafe || grid.lineDenseWarning;
+
+  if (!hydrated) {
+    return <main className="grid min-h-screen place-items-center text-stone-600" role="status">正在打开本地书架…</main>;
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f4f3ef] text-[#1c1b19]">
       {/* 极简顶栏 */}
-      <header className="h-12 bg-white border-b border-stone-200 px-4 flex items-center justify-between gap-3 sticky top-0 z-40">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="min-h-12 bg-white border-b border-stone-200 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 sticky top-0 z-40">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <button
             onClick={() => setShelfOpen(true)}
             className="px-2.5 py-1 rounded-md border border-stone-200 hover:bg-stone-100 text-xs font-medium flex items-center gap-1.5 shrink-0"
           >
             <BookOpen className="w-3.5 h-3.5" />
             <span>书架 ({books.length})</span>
+          </button>
+
+          <button
+            onClick={() => void handleUndo()}
+            disabled={undoStack.length === 0}
+            title="撤销上一步（Ctrl/Cmd+Z）"
+            aria-label="撤销上一步"
+            className="px-2 py-1 rounded-md border border-stone-200 hover:bg-stone-100 text-xs text-stone-600 disabled:opacity-35 disabled:hover:bg-transparent flex items-center gap-1 shrink-0"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
           </button>
 
           {/* 共用滑动胶囊 · 快速模板切换 */}
@@ -533,21 +895,19 @@ export default function App() {
             className="pill-group flex items-center gap-0.5 p-0.5 rounded-full bg-stone-100 border border-stone-200 text-xs shrink-0"
           >
             <div ref={tplPillRef} className="shared-pill rounded-full bg-stone-900" aria-hidden="true" />
-            {([
-              ['standard', '素净小说'],
-              ['route-modern', '现代路线志'],
-            ] as const).map(([id, lbl]) => {
+            {(Object.keys(QUICK_TEMPLATES) as TemplateId[]).map((id) => {
               const on = activeBook.style.templateId === id;
               return (
                 <button
                   key={id}
                   data-tpl={id}
+                  aria-pressed={on}
                   onClick={() => handleSwitchQuickTemplate(id)}
-                  className={`px-3 py-1 rounded-full whitespace-nowrap transition-colors duration-150 ${
+                  className={`px-2.5 py-1 rounded-full whitespace-nowrap transition-colors duration-150 ${
                     on ? 'text-white font-medium' : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
-                  {lbl}
+                  {QUICK_TEMPLATES[id].name}
                 </button>
               );
             })}
@@ -555,7 +915,9 @@ export default function App() {
 
           <button
             onClick={() => store.toggleAnthology(!activeBook.isAnthology)}
-            className={`hidden md:flex text-xs px-2 py-0.5 rounded-full border transition items-center gap-1 shrink-0 ${
+            aria-pressed={activeBook.isAnthology}
+            title="切换个人志与合志"
+            className={`flex text-xs px-2 py-0.5 rounded-full border transition items-center gap-1 shrink-0 ${
               activeBook.isAnthology
                 ? 'bg-violet-50 border-violet-300 text-violet-700 font-medium'
                 : 'border-stone-200 text-stone-500 hover:text-stone-900'
@@ -566,7 +928,29 @@ export default function App() {
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span
+            title={
+              saveState === 'error'
+                ? saveError
+                : '书稿实时写入本机浏览器 IndexedDB'
+            }
+            className={`px-2 py-1 rounded-full border text-[11px] flex items-center gap-1 shrink-0 ${
+              saveState === 'error'
+                ? 'border-red-300 bg-red-50 text-red-700'
+                : saveState === 'saving'
+                  ? 'border-stone-200 text-stone-500'
+                  : 'border-stone-200 text-stone-500'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                saveState === 'error' ? 'bg-red-500' : saveState === 'saving' ? 'bg-amber-400' : 'bg-emerald-500'
+              }`}
+            />
+            {saveState === 'error' ? '未保存' : saveState === 'saving' ? '保存中…' : '已保存到本机'}
+          </span>
+
           <button
             onClick={() => setImportOpen(true)}
             className="px-2.5 py-1 rounded-md border border-stone-900 text-stone-900 hover:bg-stone-100 font-medium flex items-center gap-1"
@@ -582,12 +966,14 @@ export default function App() {
             目录
           </button>
 
-          <button
-            onClick={() => setSinglePage((s) => !s)}
-            className={`px-2.5 py-1 rounded-md transition ${singlePage ? 'bg-stone-200 text-stone-900 font-medium' : 'hover:bg-stone-100 text-stone-600'}`}
-          >
-            {singlePage ? '恢复对页' : '单页放大'}
-          </button>
+          {!grid.isFold && (
+            <button
+              onClick={toggleSinglePage}
+              className={`px-2.5 py-1 rounded-md transition ${singlePage ? 'bg-stone-200 text-stone-900 font-medium' : 'hover:bg-stone-100 text-stone-600'}`}
+            >
+              {singlePage ? '恢复对页' : '单页放大'}
+            </button>
+          )}
 
           <button
             onClick={() => store.toggleGuides()}
@@ -601,7 +987,9 @@ export default function App() {
             onClick={() => setLeftDrawer((d) => (d === 'audit' ? null : 'audit'))}
             className={`px-2.5 py-1 rounded-md border border-stone-200 hover:bg-stone-100 transition flex items-center gap-1.5 ${leftDrawer === 'audit' ? 'bg-stone-100' : 'bg-white'}`}
           >
-            <span className={`w-2 h-2 rounded-full ${hasRedAudit ? 'bg-red-500' : hasYellowAudit ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+            {(hasRedAudit || hasYellowAudit) && (
+              <span className={`w-2 h-2 rounded-full ${hasRedAudit ? 'bg-red-500' : 'bg-amber-500'}`} />
+            )}
             <span>检查</span>
           </button>
 
@@ -615,11 +1003,11 @@ export default function App() {
 
           <button
             onClick={() => setGuideOpen(true)}
-            title="新手引导"
+            title="新手引导与 Markdown 语法说明"
             className="px-2 py-1 rounded-md hover:bg-stone-100 text-stone-500 hover:text-stone-900 flex items-center gap-1"
           >
             <HelpCircle className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">引导</span>
+            <span>引导</span>
           </button>
 
           <button
@@ -633,14 +1021,42 @@ export default function App() {
           <button
             onClick={() => void handleExportPdf()}
             disabled={compilingPdf}
-            title={compilingMsg || '在浏览器本地编译送印 PDF'}
+            title={compilingMsg || '生成并查看送印校样'}
             className="px-3 py-1 rounded-md bg-stone-900 text-white hover:bg-stone-800 disabled:opacity-50 font-medium flex items-center gap-1"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>{compilingPdf ? (compilingMsg || '编译中…') : '导出 PDF'}</span>
+            <span>{compilingPdf ? (compilingMsg || '编译中…') : 'PDF 校样与导出'}</span>
           </button>
         </div>
       </header>
+
+      {/* 本地库读取/写盘失败：必须显性提示，不能让用户以为已经保存 */}
+      {(hydrateError || saveState === 'error') && (
+        <div className="bg-red-50 border-b border-red-200 px-4 py-2 text-xs text-red-800 flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2 leading-relaxed">
+            <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+            <div>
+              <div className="font-medium">
+                {hydrateError ? '本地书架读取失败' : '最近的修改没有存进本地库'}
+              </div>
+              <div className="text-red-700">{hydrateError || saveError}</div>
+              <div className="text-red-600 mt-0.5">
+                在问题解决前请先「书架 → 导出备份」，避免继续编辑导致内容丢失。
+              </div>
+            </div>
+          </div>
+          <div className="flex gap-2 shrink-0">
+            {!hydrateError && (
+              <button onClick={store.retryActiveSave} className="px-2 py-1 rounded border border-red-300 bg-white">
+                重试保存
+              </button>
+            )}
+            <button onClick={() => setShelfOpen(true)} className="px-2 py-1 rounded border border-red-300 bg-white">
+              打开书架
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 缺字温和提示条 */}
       {missingFontNotices.length > 0 && (
@@ -676,9 +1092,58 @@ export default function App() {
 
             {leftDrawer === 'outline' ? (
               <div className="space-y-1.5 text-xs overflow-y-auto flex-1">
+                <label className="block rounded-lg border border-stone-200 bg-stone-50 p-2.5">
+                  <span className="mb-1 block font-medium text-stone-700">书名</span>
+                  <input
+                    key={`${activeBook.id}:title:${activeBook.meta.title}`}
+                    defaultValue={activeBook.meta.title}
+                    onBlur={(e) => {
+                      const title = e.currentTarget.value.trim();
+                      e.currentTarget.value = title || activeBook.meta.title;
+                      if (title && title !== activeBook.meta.title) {
+                        const prevTitle = activeBook.meta.title;
+                        store.updateBookMeta({ title });
+                        if (activeBook.style.headerFooter.headerEven === prevTitle) {
+                          store.updateStyle((s) => {
+                            s.headerFooter.headerEven = title;
+                          });
+                        }
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
+                    }}
+                    className="w-full rounded border border-stone-200 bg-white px-2 py-1"
+                  />
+                </label>
+                <label className="block rounded-lg border border-stone-200 bg-stone-50 p-2.5">
+                  <span className="mb-1 block font-medium text-stone-700">
+                    {activeBook.isAnthology ? '全书署名（编者）' : '全书作者'}
+                  </span>
+                  <input
+                    key={`${activeBook.id}:${activeBook.meta.author}`}
+                    defaultValue={activeBook.meta.author}
+                    onBlur={(e) => {
+                      const author = e.currentTarget.value.trim();
+                      if (author !== activeBook.meta.author) store.updateBookMeta({ author });
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
+                    }}
+                    className="w-full rounded border border-stone-200 bg-white px-2 py-1"
+                  />
+                </label>
+                {!activeBook.isAnthology && (
+                  <label className="flex items-center gap-2 px-2 py-1.5 text-stone-700">
+                    <input type="checkbox" className="accent-stone-900"
+                      checked={activeBook.meta.hidePersonalByline ?? false}
+                      onChange={(e) => store.updateBookMeta({ hidePersonalByline: e.target.checked })} />
+                    隐藏章首作者署名
+                  </label>
+                )}
                 <div className="text-[11px] text-stone-400 px-1">按住左侧手柄可拖动章节顺序，支持随时删除或新建</div>
 
-                <button
+                {!grid.isFold && activeBook.style.toc.enabled && <button
                   onClick={() => goSpread(0, 'pointer')}
                   className={`w-full text-left px-2.5 py-2 rounded-md flex items-center justify-between transition ${
                     spread === 0 ? 'bg-stone-100 font-medium' : 'hover:bg-stone-50 text-stone-600'
@@ -686,19 +1151,17 @@ export default function App() {
                 >
                   <span className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-sky-500" />
-                    目录与留白页
+                    {activeBook.style.toc.versoBlank ? '目录与留白页' : '目录页'}
                   </span>
-                  <span className="font-mono text-[11px] text-stone-400">p.1–2</span>
-                </button>
+                  <span className="font-mono text-[11px] text-stone-400">{activeBook.style.toc.versoBlank ? 'p.1–2' : 'p.1'}</span>
+                </button>}
 
                 {activeBook.chapterOrder.map((chId, chIdx) => {
                   const ch = activeBook.chapters[chId];
                   if (!ch) return null;
                   const startInfo = chapterStarts.find((s) => s.chapterId === chId);
-                  const pageNum = startInfo?.pageNumber ?? 3;
-                  const frontOffset = activeBook.style.toc.enabled ? (activeBook.style.toc.versoBlank ? 3 : 2) : 1;
-                  const targetSpread =
-                    (activeBook.style.toc.enabled ? 1 : 0) + Math.max(0, Math.floor((pageNum - frontOffset) / 2));
+                  const pageNum = startInfo?.pageNumber;
+                  const targetSpread = startInfo?.spreadIndex ?? 0;
                   const linked = getChapterLinkedMasterClasses(ch, activeBook.decorLayers);
                   const isDropTarget = dropChapterIdx === chIdx && dragChapterIdx !== null && dragChapterIdx !== chIdx;
 
@@ -754,8 +1217,11 @@ export default function App() {
                             {ch.title}
                           </div>
                           {activeBook.isAnthology && ch.author && (
-                            <div className="text-[10px] text-stone-400">文 / {ch.author}</div>
+                            <div className="text-[10px] text-stone-500">文 / {ch.author}</div>
                           )}
+                          <div className="text-[10px] text-stone-500">
+                            {wordCounts.byChapter.get(chId)?.toLocaleString('zh-CN')} 字
+                          </div>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
                           {linked.map((mc) => (
@@ -765,14 +1231,12 @@ export default function App() {
                               className={`w-2 h-2 rounded-full ${PAGE_MASTER_META[mc].dotClass}`}
                             />
                           ))}
-                          <span className="font-mono text-[11px] text-stone-400">p.{pageNum}</span>
+                          <span className="font-mono text-[11px] text-stone-400">p.{pageNum ?? '…'}</span>
                         </div>
                       </button>
                       {activeBook.chapterOrder.length > 1 && (
                         <button
-                          onClick={() => {
-                            void store.deleteChapter(chId).then(() => notify(`已删除章节「${ch.title}」`));
-                          }}
+                          onClick={() => setPendingDeleteChapter({ id: chId, title: ch.title })}
                           title="删除此章节"
                           className="p-1 rounded text-stone-300 hover:text-red-600 hover:bg-red-50 opacity-0 group-hover:opacity-100 transition shrink-0"
                         >
@@ -795,97 +1259,35 @@ export default function App() {
                   <span>新建章节</span>
                 </button>
 
-                {activeBook.isAnthology && activeChapter && (
-                  <div className="mt-3 p-2.5 rounded-lg bg-violet-50 border border-violet-200 space-y-1.5">
-                    <span className="font-medium text-violet-900 block">当前章合志作者署名</span>
-                    <input
-                      type="text"
-                      value={activeChapter.author ?? ''}
-                      onChange={(e) => store.updateChapterMeta(activeChapter.id, { author: e.target.value })}
-                      className="w-full px-2 py-1 rounded border border-violet-200 bg-white text-xs"
-                    />
-                  </div>
+                {activeChapter && (
+                  <ChapterDetails key={activeChapter.id} chapter={activeChapter}
+                    anthology={activeBook.isAnthology}
+                    onUpdate={(patch) => store.updateChapterMeta(activeChapter.id, patch)} />
                 )}
               </div>
             ) : (
-              <div className="space-y-2 text-xs overflow-y-auto flex-1">
-                {grid.insideUnsafe && (
-                  <button
-                    onClick={() => {
-                      setInspTab('layout');
-                      if (!showGuides) store.toggleGuides();
-                    }}
-                    className="w-full text-left p-2.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100/70 text-red-800 transition"
-                  >
-                    <div className="font-medium">🔴 订口偏窄易吃字</div>
-                    <div className="mt-0.5 text-red-700/80">
-                      当前订口 {activeBook.style.margins.insideMm}mm，所选装订建议 ≥ {grid.minInsideMm}mm（点此查看安全线）。
-                    </div>
-                  </button>
-                )}
-                {hasRedAudit && !grid.insideUnsafe && !locatedIssues.some((i) => i.severity === 'error') && (
-                  <button
-                    onClick={() => {
-                      store.setMode('decor');
-                      setInspTab('decor');
-                    }}
-                    className="w-full text-left p-2.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100/70 text-red-800 transition"
-                  >
-                    <div className="font-medium">🔴 装饰图贴近裁切边</div>
-                    <div className="mt-0.5 text-red-700/80">装饰物闯入成品安全区，点击切至调装饰模式微调。</div>
-                  </button>
-                )}
-                {locatedIssues.length > 0 && (
-                  <div className="text-[11px] text-stone-400 px-0.5">
-                    共检出 {locatedIssues.length} 处国标/空白提示，点击条目可直达对应页并高亮段落：
-                  </div>
-                )}
-                {locatedIssues.map((iss) => (
-                  <div
-                    key={`${iss.chapterId}-${iss.id}`}
-                    className={`p-2.5 rounded-lg border transition ${
-                      iss.severity === 'error'
-                        ? 'border-red-200 bg-red-50/80 text-red-900'
-                        : 'border-amber-200 bg-amber-50/80 text-amber-900'
-                    }`}
-                  >
-                    <button
-                      onClick={() => handleJumpToIssue(iss)}
-                      className="w-full text-left group"
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="font-medium">
-                          {iss.severity === 'error' ? '🔴' : '🟡'} {iss.ruleCode}
-                        </span>
-                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/80 text-stone-600 group-hover:bg-stone-900 group-hover:text-white transition">
-                          {iss.pageNumber ? `定位 p.${iss.pageNumber}` : '点击定位'}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 text-[11px] opacity-85">{iss.message}</div>
-                      <div className="mt-1.5 px-2 py-1 rounded bg-white/75 text-[11px] text-stone-700 truncate font-serif-sc">
-                        「{iss.chapterTitle}」{iss.excerpt}
-                      </div>
-                    </button>
-                    {iss.after !== iss.before && (
-                      <div className="mt-1.5 flex justify-end">
-                        <button
-                          onClick={() => handleQuickFixIssue(iss)}
-                          className="px-2 py-0.5 rounded bg-white border border-amber-300/80 hover:bg-stone-900 hover:text-white hover:border-stone-900 text-[11px] flex items-center gap-1 transition"
-                        >
-                          <Wand2 className="w-3 h-3" />
-                          <span>一键修复</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-                {!hasRedAudit && locatedIssues.length === 0 && (
-                  <div className="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900">
-                    <div className="font-medium">🟢 版心、出血与国标标点全部合规</div>
-                    <div className="mt-0.5 text-emerald-800/80">共 {totalPages} 页 · 参考书脊约 {estSpine.toFixed(1)}mm</div>
-                  </div>
-                )}
-              </div>
+              <AuditPanel
+                grid={grid}
+                insideMm={activeBook.style.margins.insideMm}
+                hasUnsafeDecor={hasUnsafeDecor}
+                locatedIssues={locatedIssues}
+                auditIssueKey={auditIssueKey}
+                selectedAuditIssue={selectedAuditIssue}
+                auditIndex={auditIndex}
+                batchFixCount={batchFixCount}
+                fixingPunctuation={fixingPunctuation}
+                handleJumpToIssue={handleJumpToIssue}
+                handleBatchFix={handleBatchFix}
+                handleQuickFixIssue={handleQuickFixIssue}
+                onOpenLayout={() => {
+                  setInspTab('layout');
+                  if (!showGuides) store.toggleGuides();
+                }}
+                onOpenDecoration={() => {
+                  store.setMode('decor');
+                  setInspTab('decor');
+                }}
+              />
             )}
           </aside>
         )}
@@ -918,6 +1320,10 @@ export default function App() {
               ))}
             </div>
             <span className="text-xs text-stone-500">{EDIT_MODES.find((m) => m.id === mode)?.hint}</span>
+            <output aria-label="全书字数" className="text-xs tabular-nums text-stone-600"
+              title="正文与书信：汉字逐字计算，其他连续字母或数字按词计算。">
+              全书 {wordCounts.total.toLocaleString('zh-CN')} 字
+            </output>
           </div>
 
           <BookSpreadCanvas
@@ -976,18 +1382,218 @@ export default function App() {
           <div ref={tabContentRef} className="flex-1 space-y-3.5">
             {inspTab === 'layout' && (
               <div className="space-y-3.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-stone-500">装订方式</span>
-                  <select
-                    value={activeBook.style.paper.binding}
-                    onChange={(e) => handleChangeBinding(e.target.value as BindingType)}
-                    className="px-2 py-1 rounded border border-stone-200 bg-stone-50"
-                  >
-                    <option value="perfect">胶装 (订口≥23mm · 铣背吃口)</option>
-                    <option value="smyth-sewn">锁线 (订口≥22mm · 平摊)</option>
-                    <option value="saddle-stitch">骑马钉 (订口≥19mm · 无内侧出血)</option>
-                  </select>
+                {/* 开本与 N 折页选择 */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-stone-500 font-medium">开本与格式</span>
+                    <span className="font-mono text-[11px] text-stone-400">
+                      {grid.isFold
+                        ? `${grid.foldPanels}折 · 单折 ${grid.trimWidthMm}×${grid.trimHeightMm}mm`
+                        : `${grid.trimWidthMm}×${grid.trimHeightMm}mm`}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {([
+                      ['a5', 'A5 标准'],
+                      ['b6', 'B6 文库'],
+                      ['a6', 'A6 口袋'],
+                      ['b5', 'B5 大开'],
+                      ['fold', 'N 折页'],
+                      ['custom', '自定义'],
+                    ] as const).map(([sz, lbl]) => {
+                      const on = activeBook.style.paper.size === sz;
+                      return (
+                        <button
+                          key={sz}
+                          onClick={() => handleSelectPaperSize(sz)}
+                          className={`py-1.5 px-1.5 rounded-md border text-center transition ${
+                            on
+                              ? 'bg-stone-900 text-white border-stone-900 font-medium'
+                              : 'border-stone-200 bg-stone-50 text-stone-700 hover:border-stone-400'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* N 折页专属参数：折数 N（2–6 折）与展开纸尺寸 */}
+                  {activeBook.style.paper.size === 'fold' && (
+                    <div className="p-2.5 rounded-lg bg-amber-50/70 border border-amber-200 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-amber-900 font-medium">折数（N 折页）</span>
+                        <div className="flex items-center gap-1">
+                          {[2, 3, 4, 5, 6].map((n) => (
+                            <button
+                              key={n}
+                              onClick={() =>
+                                store.updateStyle((s) => {
+                                  s.paper.foldPanels = n;
+                                })
+                              }
+                              className={`w-6 h-6 rounded text-[11px] font-mono border transition ${
+                                (activeBook.style.paper.foldPanels ?? 3) === n
+                                  ? 'bg-stone-900 text-white border-stone-900 font-medium'
+                                  : 'bg-white border-amber-200 text-stone-700 hover:border-stone-500'
+                              }`}
+                            >
+                              {n}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-amber-900/80 shrink-0">展开纸张</span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            onClick={() =>
+                              store.updateStyle((s) => {
+                                s.paper.foldSheetMm = { width: 297, height: 210 };
+                              })
+                            }
+                            className="px-1.5 py-0.5 rounded bg-white border border-amber-200 hover:border-stone-600"
+                          >
+                            A4横
+                          </button>
+                          <button
+                            onClick={() =>
+                              store.updateStyle((s) => {
+                                s.paper.foldSheetMm = { width: 420, height: 297 };
+                              })
+                            }
+                            className="px-1.5 py-0.5 rounded bg-white border border-amber-200 hover:border-stone-600"
+                          >
+                            A3横
+                          </button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <label className="flex items-center gap-1 bg-white px-2 py-1 rounded border border-amber-200">
+                          <span className="text-stone-400">展开宽</span>
+                          <input
+                            type="number"
+                            min={120}
+                            max={600}
+                            value={activeBook.style.paper.foldSheetMm?.width ?? 297}
+                            onChange={(e) =>
+                              store.updateStyle((s) => {
+                                s.paper.foldSheetMm = {
+                                  width: Math.max(120, Number(e.target.value) || 297),
+                                  height: s.paper.foldSheetMm?.height ?? 210,
+                                };
+                              })
+                            }
+                            className="w-full min-w-0 font-mono text-right outline-none"
+                          />
+                        </label>
+                        <label className="flex items-center gap-1 bg-white px-2 py-1 rounded border border-amber-200">
+                          <span className="text-stone-400">纸高</span>
+                          <input
+                            type="number"
+                            min={90}
+                            max={420}
+                            value={activeBook.style.paper.foldSheetMm?.height ?? 210}
+                            onChange={(e) =>
+                              store.updateStyle((s) => {
+                                s.paper.foldSheetMm = {
+                                  width: s.paper.foldSheetMm?.width ?? 297,
+                                  height: Math.max(90, Number(e.target.value) || 210),
+                                };
+                              })
+                            }
+                            className="w-full min-w-0 font-mono text-right outline-none"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 自定义开本尺寸 */}
+                  {activeBook.style.paper.size === 'custom' && (
+                    <div className="grid grid-cols-2 gap-2 p-2 rounded-lg bg-stone-50 border border-stone-200">
+                      <label className="flex items-center gap-1 bg-white px-2 py-1 rounded border border-stone-200">
+                        <span className="text-stone-400">宽mm</span>
+                        <input
+                          type="number"
+                          min={80}
+                          max={320}
+                          value={activeBook.style.paper.customMm?.width ?? 140}
+                          onChange={(e) =>
+                            store.updateStyle((s) => {
+                              s.paper.customMm = {
+                                width: Math.max(80, Number(e.target.value) || 140),
+                                height: s.paper.customMm?.height ?? 210,
+                              };
+                            })
+                          }
+                          className="w-full min-w-0 font-mono text-right outline-none"
+                        />
+                      </label>
+                      <label className="flex items-center gap-1 bg-white px-2 py-1 rounded border border-stone-200">
+                        <span className="text-stone-400">高mm</span>
+                        <input
+                          type="number"
+                          min={100}
+                          max={420}
+                          value={activeBook.style.paper.customMm?.height ?? 210}
+                          onChange={(e) =>
+                            store.updateStyle((s) => {
+                              s.paper.customMm = {
+                                width: s.paper.customMm?.width ?? 140,
+                                height: Math.max(100, Number(e.target.value) || 210),
+                              };
+                            })
+                          }
+                          className="w-full min-w-0 font-mono text-right outline-none"
+                        />
+                      </label>
+                    </div>
+                  )}
                 </div>
+
+                {!grid.isFold && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-stone-500">装订方式</span>
+                    <select
+                      value={activeBook.style.paper.binding}
+                      onChange={(e) => handleChangeBinding(e.target.value as BindingType)}
+                      className="px-2 py-1 rounded border border-stone-200 bg-stone-50"
+                    >
+                      <option value="perfect">胶装 (订口≥23mm · 铣背吃口)</option>
+                      <option value="smyth-sewn">锁线 (订口≥22mm · 平摊)</option>
+                      <option value="saddle-stitch">骑马钉 (订口≥19mm · 无内侧出血)</option>
+                    </select>
+                  </div>
+                )}
+
+                {!grid.isFold && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-stone-500">页面栏数</span>
+                    <div className="flex items-center gap-1">
+                      {([
+                        [1, '单栏'],
+                        [2, '双栏'],
+                      ] as const).map(([cols, lbl]) => (
+                        <button
+                          key={cols}
+                          onClick={() =>
+                            store.updateStyle((s) => {
+                              s.paper.columns = cols;
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded border transition ${
+                            (activeBook.style.paper.columns ?? 1) === cols
+                              ? 'bg-stone-900 text-white border-stone-900 font-medium'
+                              : 'border-stone-200 bg-stone-50 text-stone-600'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex items-center justify-between">
                   <span className="text-stone-500">主题点缀色</span>
@@ -1217,6 +1823,7 @@ export default function App() {
                     min={6.5}
                     max={24}
                     step={0.25}
+                    aria-label={`${ROLE_LABELS[activeRole]}字号`}
                     value={activeRoleToken.fontSizePt}
                     onChange={(e) => store.updateRole(activeRole, { fontSizePt: Number(e.target.value) })}
                     className="w-full studio-range"
@@ -1230,7 +1837,7 @@ export default function App() {
                     <option value={600}>半粗</option>
                     <option value={700}>加粗</option>
                   </select>
-                  <select value={activeRoleToken.align} onChange={(e) => store.updateRole(activeRole, { align: e.target.value as AlignMode })} className="px-1.5 py-1.5 rounded border border-stone-200 bg-stone-50">
+                  <select aria-label={`${ROLE_LABELS[activeRole]}对齐`} value={activeRoleToken.align} onChange={(e) => store.updateRole(activeRole, { align: e.target.value as AlignMode })} className="px-1.5 py-1.5 rounded border border-stone-200 bg-stone-50">
                     <option value="left">左对齐</option>
                     <option value="center">居中</option>
                     <option value="right">右对齐</option>
@@ -1262,7 +1869,7 @@ export default function App() {
 
                 <label className="block w-full text-center py-1.5 rounded-md border border-dashed border-stone-300 hover:bg-stone-50 cursor-pointer text-stone-600">
                   + 挂载本地 .ttf / .otf 字体（仅本机渲染）
-                  <input type="file" accept=".ttf,.otf,.woff2" className="hidden" onChange={(e) => void handleUploadLocalFont(e.target.files?.[0])} />
+                  <input type="file" accept=".ttf,.otf" className="hidden" onChange={(e) => void handleUploadLocalFont(e.target.files?.[0])} />
                 </label>
               </div>
             )}
@@ -1443,25 +2050,44 @@ export default function App() {
           </div>
 
           <div className="mt-auto pt-3 border-t border-stone-200 space-y-2">
-            <button
-              onClick={() => notify('当前角色与版式已同步应用到全书同类型页面')}
-              className="w-full py-2 rounded-md bg-stone-900 text-white font-medium hover:bg-stone-800 transition"
-            >
-              一键应用到同类型页面
-            </button>
+            {inspTab === 'roles' && (
+              <p className="text-center text-xs text-stone-600">文字角色设置即时应用到全书。</p>
+            )}
             {toast && <div className="text-center text-xs text-stone-600 py-0.5">{toast}</div>}
           </div>
         </aside>
       </div>
 
-      <BookshelfDrawer open={shelfOpen} onClose={() => setShelfOpen(false)} />
+      <BookshelfDrawer
+        open={shelfOpen}
+        onClose={() => setShelfOpen(false)}
+        onBackup={handleBackup}
+        onRestore={handleRestore}
+      />
+      {pdfProof && <PdfProofDialog {...pdfProof} close={() => setPdfProof(null)} />}
+      <ConfirmDialog
+        open={!!pendingDeleteChapter}
+        title={`删除章节「${pendingDeleteChapter?.title ?? ''}」？`}
+        message="章节正文会从这本书里移除。删除后可以用 Ctrl/Cmd+Z 或顶栏的撤销按钮找回。"
+        confirmLabel="删除章节"
+        danger
+        onCancel={() => setPendingDeleteChapter(null)}
+        onConfirm={() => {
+          const target = pendingDeleteChapter;
+          setPendingDeleteChapter(null);
+          if (!target) return;
+          void store.deleteChapter(target.id).then((deleted) => {
+            if (deleted) notify(`已删除章节「${target.title}」，可用 Ctrl/Cmd+Z 撤销`);
+          });
+        }}
+      />
       <TemplateVaultModal open={vaultOpen} onClose={() => setVaultOpen(false)} onNotify={notify} />
       <ImportModal
         open={importOpen}
         onClose={() => setImportOpen(false)}
         onConfirmImport={async (chapters, replace) => {
           await store.importChapters(chapters, replace);
-          setSpread(1);
+          setSpread(pageViews(activeBook.style.toc, grid.foldPanels, singlePage).frontViews);
           notify(`成功导入 ${chapters.length} 篇章节并已自动重排`);
         }}
       />

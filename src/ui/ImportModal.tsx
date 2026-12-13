@@ -1,7 +1,9 @@
 import { useState, type DragEvent } from 'react';
 import { ClipboardPaste, FileText, FileUp, X } from 'lucide-react';
 import { splitMarkdownToChapters } from '../core/text/textCleaner';
+import { countBodyWords } from '../core/text/wordCount';
 import { parseManuscriptFiles, type ImportedChapterPayload } from '../infra/parsers';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface Props {
   open: boolean;
@@ -15,18 +17,42 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [pasteTitle, setPasteTitle] = useState('新篇章');
   const [pasteText, setPasteText] = useState('');
-  const [preview, setPreview] = useState<ImportedChapterPayload[]>([]);
+  const [filePreview, setFilePreview] = useState<ImportedChapterPayload[]>([]);
+  const [pastePreview, setPastePreview] = useState<ImportedChapterPayload[]>([]);
+  const preview = tab === 'paste' ? pastePreview : filePreview;
   const [error, setError] = useState('');
+  const [importing, setImporting] = useState(false);
+  // Word / 记事本导出的 TXT 常常在段落中间硬换行，默认按"折行"处理，避免一段被拆成几十段
+  const [joinHardWraps, setJoinHardWraps] = useState(true);
+  const [askReplace, setAskReplace] = useState(false);
+  const [lastFiles, setLastFiles] = useState<File[] | null>(null);
 
   if (!open) return null;
 
   const handleFiles = async (files: FileList | File[]) => {
     setError('');
+    const list = Array.from(files);
+    setLastFiles(list);
     try {
-      const parsed = await parseManuscriptFiles(files);
-      setPreview(parsed);
+      const parsed = await parseManuscriptFiles(list, { joinHardWraps });
+      setFilePreview(parsed);
     } catch (err) {
+      setFilePreview([]);
       setError(err instanceof Error ? err.message : '解析文件失败');
+    }
+  };
+
+  const toggleJoinHardWraps = (next: boolean) => {
+    setJoinHardWraps(next);
+    setPastePreview([]);
+    if (lastFiles && lastFiles.length > 0) {
+      void (async () => {
+        try {
+          setFilePreview(await parseManuscriptFiles(lastFiles, { joinHardWraps: next }));
+        } catch (err) {
+          setError(err instanceof Error ? err.message : '解析文件失败');
+        }
+      })();
     }
   };
 
@@ -44,34 +70,55 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
       return;
     }
     setError('');
-    const split = splitMarkdownToChapters(pasteText, pasteTitle.trim() || '新篇章');
-    setPreview(
+    const split = splitMarkdownToChapters(pasteText, pasteTitle.trim() || '新篇章', { joinHardWraps });
+    setPastePreview(
       split.map((ch) => ({
         title: ch.title,
         blocks: ch.blocks,
-        wordCount: ch.blocks.reduce((acc, b) => acc + b.raw.replace(/\s+/g, '').length, 0),
+        wordCount: countBodyWords(ch.blocks),
       })),
     );
   };
 
-  const handleConfirm = async () => {
-    let target = preview;
-    if (tab === 'paste' && target.length === 0 && pasteText.trim()) {
-      const split = splitMarkdownToChapters(pasteText, pasteTitle.trim() || '新篇章');
-      target = split.map((ch) => ({
-        title: ch.title,
-        blocks: ch.blocks,
-        wordCount: ch.blocks.reduce((acc, b) => acc + b.raw.replace(/\s+/g, '').length, 0),
-      }));
+  const resolveTarget = (): ImportedChapterPayload[] => {
+    if (tab === 'paste' && pastePreview.length === 0 && pasteText.trim()) {
+      return splitMarkdownToChapters(pasteText, pasteTitle.trim() || '新篇章', { joinHardWraps }).map(
+        (ch) => ({ title: ch.title, blocks: ch.blocks, wordCount: countBodyWords(ch.blocks) }),
+      );
     }
+    return preview;
+  };
+
+  const runImport = async (target: ImportedChapterPayload[]) => {
+    setImporting(true);
+    setError('');
+    try {
+      await onConfirmImport(target, replaceExisting);
+      setFilePreview([]);
+      setPastePreview([]);
+      setPasteText('');
+      setLastFiles(null);
+      setAskReplace(false);
+      onClose();
+    } catch (err) {
+      setError(`导入失败：${err instanceof Error ? err.message : '无法保存到书架'}`);
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleConfirm = async () => {
+    const target = resolveTarget();
     if (target.length === 0) {
       setError('请先选择文件或粘贴文稿');
       return;
     }
-    await onConfirmImport(target, replaceExisting);
-    setPreview([]);
-    setPasteText('');
-    onClose();
+    // 替换全部篇章会清掉现有所有章节，先让用户确认一次
+    if (replaceExisting) {
+      setAskReplace(true);
+      return;
+    }
+    await runImport(target);
   };
 
   return (
@@ -90,7 +137,7 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
           </button>
         </div>
 
-        <div className="px-5 pt-3 flex items-center gap-2 text-xs">
+        <div className="px-5 pt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
           <button
             onClick={() => setTab('files')}
             className={`px-3 py-1.5 rounded-md font-medium flex items-center gap-1.5 ${
@@ -109,9 +156,30 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
             <ClipboardPaste className="w-3.5 h-3.5" />
             直接粘贴正文
           </button>
+          <label className="flex items-center gap-1.5 cursor-pointer text-stone-600">
+            <input
+              type="checkbox"
+              checked={joinHardWraps}
+              onChange={(event) => toggleJoinHardWraps(event.target.checked)}
+              className="accent-stone-900"
+            />
+            <span title="Word / 记事本导出的 TXT 常在段落中间硬换行；勾选后会把这些折行接回同一段">把单个换行当作折行（诗歌请关掉）</span>
+          </label>
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4 text-xs">
+          <div className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-[11px] text-stone-600 leading-relaxed">
+            <span className="font-medium text-stone-800">当前支持的 Markdown：</span>
+            块级 <code className="px-1 bg-white rounded border border-stone-200"># 章</code>{' '}
+            <code className="px-1 bg-white rounded border border-stone-200">## 小节</code>{' '}
+            <code className="px-1 bg-white rounded border border-stone-200">---</code>（转场）；
+            行内 <code className="px-1 bg-white rounded border border-stone-200">**加粗**</code>{' '}
+            <code className="px-1 bg-white rounded border border-stone-200">*斜体*</code>{' '}
+            <code className="px-1 bg-white rounded border border-stone-200">==高亮==</code>{' '}
+            <code className="px-1 bg-white rounded border border-stone-200">~~删除线~~</code>{' '}
+            <code className="px-1 bg-white rounded border border-stone-200">[^1]</code>（脚注占位）。
+            其他语法（如引用块、表格、代码块、列表）暂按纯文本保留。
+          </div>
           {tab === 'files' ? (
             <div
               onDragOver={(e) => {
@@ -147,7 +215,7 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
                 <input
                   type="text"
                   value={pasteTitle}
-                  onChange={(e) => setPasteTitle(e.target.value)}
+                  onChange={(e) => { setPasteTitle(e.target.value); setPastePreview([]); }}
                   className="flex-1 px-2.5 py-1.5 rounded border border-stone-300 bg-white"
                 />
                 <button
@@ -160,7 +228,7 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
               <textarea
                 rows={7}
                 value={pasteText}
-                onChange={(e) => setPasteText(e.target.value)}
+                onChange={(e) => { setPasteText(e.target.value); setPastePreview([]); }}
                 placeholder={'直接粘贴你的小说正文...\n用 # 标题 或 第X章 自动拆章，用 ---- 自动识别为场景转场符'}
                 className="w-full p-3 rounded-lg border border-stone-300 bg-stone-50 focus:bg-white focus:outline-none focus:border-stone-900 leading-relaxed"
               />
@@ -223,6 +291,7 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
             </button>
             <button
               onClick={() => void handleConfirm()}
+              disabled={importing}
               className="px-4 py-1.5 rounded-md bg-stone-900 text-white hover:bg-stone-800 font-medium"
             >
               确认导入
@@ -230,6 +299,20 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={askReplace}
+        title="替换当前书全部篇章？"
+        message={`这会清空当前书的 ${preview.length || '全部'} 个篇章，只保留本次导入的内容。\n章节标题、作者署名和字数会一并重置，且无法通过「撤销」恢复。`}
+        confirmLabel="确认替换"
+        danger
+        onCancel={() => setAskReplace(false)}
+        onConfirm={() => {
+          const target = resolveTarget();
+          setAskReplace(false);
+          if (target.length > 0) void runImport(target);
+        }}
+      />
     </div>
   );
 }

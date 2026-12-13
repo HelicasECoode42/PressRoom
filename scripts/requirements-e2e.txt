@@ -1,0 +1,9 @@
+# 端到端测试依赖（scripts/test_layout_e2e.py）
+# 用法：
+#   python -m venv .venv && . .venv/bin/activate    # Windows: .venv\Scripts\activate
+#   pip install -r scripts/requirements-e2e.txt
+#   playwright install chromium
+#   npm run dev            # 另开一个终端，保持 127.0.0.1:5187 可访问
+#   npm run test:e2e
+playwright>=1.44
+pypdf>=4.2

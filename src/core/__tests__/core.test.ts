@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { calculateGridMetrics, estimateSpineMm } from '../grid/gridCalculator';
+import { pageViews } from '../grid/pageViews';
+import { countBodyWords } from '../text/wordCount';
+import { allowsColumnBreak } from '../text/lineBreak';
 import {
   createBuiltinTemplates,
   createStandardStyle,
@@ -8,11 +11,93 @@ import {
   mergePartialTemplate,
 } from '../style/presets';
 import { escapeTypstText, renderInlineToTypst } from '../text/escaper';
-import { inspectBlocksGB15834, splitMarkdownToChapters } from '../text/textCleaner';
+import { fixPunctuationFormatting, inspectBlocksGB15834, splitMarkdownToChapters } from '../text/textCleaner';
 import { generateTypstSource } from '../typst/generator';
 import type { BookProject, ContentBlock } from '../schema/types';
 
 describe('PressRoom L3 Core Domain', () => {
+  it('accepts an opening ellipsis and preserves both six and twelve dot marks', () => {
+    const text = ['……我想起来了。', '…………', '“……”', '……等我回来。'];
+    expect(inspectBlocksGB15834(text.map((raw, i) => ({ id: String(i), type: 'paragraph', raw })))).toEqual([]);
+    expect(allowsColumnBreak('……我', 1, '…', '…')).toBe(false);
+    expect(allowsColumnBreak('文字……', 2, '字', '…')).toBe(true);
+    expect(renderInlineToTypst('……文字')).toBe('#box[……]文字');
+    expect(renderInlineToTypst('正文[^1]')).toContain('#footnote[示例脚注]');
+    expect(renderInlineToTypst('正文[^1]', { showFootnote: false })).toBe('正文');
+    expect(renderInlineToTypst('我==凌晨==才到家')).toContain('#highlight(fill: rgb("#fef08a"))[凌晨]');
+    expect(renderInlineToTypst('*斜体*与~~删除线~~')).toBe('#emph[斜体]与#strike[删除线]');
+  });
+
+  it('combines safe edits on the same paragraph and leaves contextual wording alone', () => {
+    const block: ContentBlock = { id: 'body', type: 'paragraph', raw: '　他说...好吧……等！！！！ ABC...DEF　' };
+    expect(fixPunctuationFormatting(block).raw).toBe('他说……好吧……等！！！！ ABC...DEF');
+  });
+  it('flags only an orphaned closing mark at a paragraph start and guards column boundaries', () => {
+    const issues = inspectBlocksGB15834([
+      { id: 'orphan', type: 'paragraph', raw: '，然后继续。' },
+      { id: 'opening', type: 'paragraph', raw: '“你好。”' },
+      { id: 'normal', type: 'paragraph', raw: '前言，后文。' },
+    ]);
+    expect(issues.map(({ blockId, ruleCode }) => [blockId, ruleCode])).toEqual([['orphan', 'PUNCT-START']]);
+    expect(allowsColumnBreak('文字，后文', 2, '字', '，')).toBe(false);
+    expect(allowsColumnBreak('文字　，后文', 2, '字', '　')).toBe(false);
+    expect(fixPunctuationFormatting({ id: 'p', type: 'paragraph', raw: '，然后继续。' }).raw).toBe('，然后继续。');
+    expect(inspectBlocksGB15834([{ id: 'p', type: 'paragraph', raw: '文字\r\n　，后文' }]))
+      .toEqual([expect.objectContaining({ ruleCode: 'PUNCT-START', offset: 5 })]);
+    expect(allowsColumnBreak('文字（后文）', 3, '（', '后')).toBe(false);
+    expect(allowsColumnBreak('文字[^1]后文', 4, '^', '1')).toBe(false);
+    expect(allowsColumnBreak('文字，后文', 3, '，', '后')).toBe(true);
+  });
+  it('distinguishes repeated manuscript punctuation from layout break restrictions', () => {
+    const raw = '甲，，乙。。丙？！丁……';
+    const block: ContentBlock = { id: 'body', type: 'paragraph', raw };
+    expect(inspectBlocksGB15834([block]).map(({ ruleCode, offset }) => [ruleCode, offset]))
+      .toEqual([['PUNCT-REPEAT', 1], ['PUNCT-REPEAT', 4]]);
+    expect(fixPunctuationFormatting(block).raw).toBe(raw);
+
+    const canBreak = (text: string, offset: number) =>
+      allowsColumnBreak(text, offset, text[offset - 1], text[offset]);
+    for (const mark of '。，、；：？！）》】〕”’］﹞·－～') {
+      expect(canBreak(`甲　${mark}乙`, 1), mark).toBe(false);
+    }
+    for (const mark of '（《【〔“‘［﹝') {
+      expect(canBreak(`甲${mark}　乙`, 3), mark).toBe(false);
+    }
+    expect(canBreak('《甲》/《乙》', 3)).toBe(false);
+    expect(canBreak('《甲》/《乙》', 4)).toBe(false);
+    expect(canBreak('A/B', 2)).toBe(true);
+    expect(canBreak('甲……乙', 1)).toBe(true);
+    expect(canBreak('甲——乙', 1)).toBe(true);
+    expect(canBreak('甲——乙', 2)).toBe(false);
+  });
+
+  it('counts manuscript body without headings, punctuation, footnote markers or split surrogate pairs', () => {
+    expect(countBodyWords([
+      { id: 'title', type: 'section', raw: '不计小节标题' },
+      { id: 'body', type: 'paragraph', raw: '你好𠮷，**PressRoom**[^1] ２０２６！' },
+      { id: 'letter', type: 'letter', raw: 'Dear 读者！' },
+    ])).toBe(8);
+  });
+  it.each([
+    [1, false, true, true, 2, 5, 3],
+    [1, true, true, true, 2, 9, 6],
+    [1, true, true, false, 1, 8, 6],
+    [1, false, false, false, 0, 4, 3],
+    [3, false, true, true, 0, 3, 2],
+    [6, true, true, true, 0, 2, 1],
+  ] as const)('maps page seven for %i panels, single=%s, toc=%s, verso=%s',
+    (panels, single, enabled, versoBlank, frontPages, count, seventhView) => {
+      const toc = { ...createStandardStyle().toc, enabled, versoBlank };
+      const views = pageViews(toc, panels, single);
+      expect(views.frontPages).toBe(frontPages);
+      expect(views.viewCount(7)).toBe(count);
+      expect(views.viewForPage(7)).toBe(seventhView);
+      for (let i = 0; i < 7; i++) {
+        const first = views.bodyIndex(views.viewForPage(frontPages + i + 1));
+        expect(i).toBeGreaterThanOrEqual(first);
+        expect(i).toBeLessThan(first + views.pagesPerView);
+      }
+    });
   it('calculates fixed bleed + auto-fill charsPerLine when body font shrinks', () => {
     const style = createStandardStyle();
     const g95 = calculateGridMetrics(style);
@@ -48,6 +133,16 @@ describe('PressRoom L3 Core Domain', () => {
     expect(issues.some((i) => i.ruleCode === 'WS-EDGE')).toBe(true);
     expect(issues.some((i) => i.ruleCode === 'GB-A92')).toBe(true);
     expect(issues.some((i) => i.ruleCode === 'GB-4333')).toBe(true);
+  });
+
+  it('locates crossed pairs and distinguishes nested titles and emphatic questions', () => {
+    const inspect = (raw: string) => inspectBlocksGB15834([{ id: 'p', type: 'paragraph', raw }]);
+    expect(inspect('“他读了《谈〈山〉》？！”')).toEqual([]);
+    expect(inspect('《甲（乙》丙）')[0]).toMatchObject({ ruleCode: 'GB-4152', offset: 4 });
+    expect(inspect('《甲《乙》》')[0]).toMatchObject({ ruleCode: 'GB-41534', offset: 2 });
+    expect(inspect('真的？？？？你确定？！！').map(issue => issue.ruleCode)).toEqual(['GB-4233', 'GB-4334']);
+    expect(allowsColumnBreak('是/否', 1, '是', '/')).toBe(false);
+    expect(allowsColumnBreak('是/否', 2, '/', '否')).toBe(false);
   });
 
   it('filters pages by master class and detects missing fonts with safe fallback', () => {
@@ -113,6 +208,11 @@ describe('PressRoom L3 Core Domain', () => {
     expect(typ).toContain('not is-opener');
     expect(typ).toContain('文 / 作者甲');
     expect(typ).toContain('#scene-break()');
+    const hiddenAuthor = generateTypstSource({
+      ...project, isAnthology: false, meta: { ...project.meta, hidePersonalByline: true },
+    }, { 'ch-1': parsed[0].blocks });
+    expect(hiddenAuthor).toContain('author: "编辑部"');
+    expect(hiddenAuthor).not.toContain('文 / 编辑部');
 
     // 骑马钉应移除中缝内侧出血：148 + 3 = 151mm
     const saddleProject: BookProject = {
@@ -121,5 +221,106 @@ describe('PressRoom L3 Core Domain', () => {
     };
     const saddleTyp = generateTypstSource(saddleProject, { 'ch-1': parsed[0].blocks }, { includeBleed: true });
     expect(saddleTyp).toContain('width: 151mm');
+
+    // B5 与 N 折页（3折 A4 展开 297×210mm）计算与导出断言
+    const foldStyle = createStandardStyle();
+    foldStyle.paper.size = 'fold';
+    foldStyle.paper.foldPanels = 3;
+    foldStyle.paper.foldSheetMm = { width: 297, height: 210 };
+    const foldGrid = calculateGridMetrics(foldStyle);
+    expect(foldGrid.isFold).toBe(true);
+    expect(foldGrid.trimWidthMm).toBe(99);
+    const foldTyp = generateTypstSource({ ...project, style: foldStyle }, { 'ch-1': parsed[0].blocks }, { includeBleed: true });
+    expect(foldTyp).toContain('width: 303mm');
+    expect(foldTyp).toContain('columns: 3');
+  });
+
+  it('preserves role alignments, template openers, poem/image blocks, botanical star SVG, and mirrorOddEven in Typst', () => {
+    const style = createStandardStyle();
+    style.templateId = 'editorial-sans';
+    style.margins.mirrorOddEven = false;
+    style.roles.body.align = 'right';
+    style.roles.chapterNum.align = 'left';
+    style.roles.chapterTitle.align = 'center';
+    style.roles.chapterAuthor.align = 'right';
+    style.roles.quote.align = 'center';
+    style.roles.footnote.align = 'right';
+    style.roles.chapterTitle.trackingEm = 0.2;
+    style.roles.chapterTitle.offsetMm = { dx: 1.5, dy: -2 };
+
+    const project: BookProject = {
+      id: 'bk-parity',
+      schemaVersion: 2,
+      createdAt: 0,
+      updatedAt: 0,
+      isAnthology: false,
+      meta: { title: '一致性测试', author: '作者' },
+      chapterOrder: ['ch-1'],
+      chapters: {
+        'ch-1': { id: 'ch-1', kind: 'chapter', number: '第一章', title: '开篇', subtitle: '副标题', tags: [], wordCount: 20 },
+      },
+      style,
+      decorLayers: [
+        {
+          id: 'd-top',
+          name: '顶层',
+          assetId: 'builtin:botanical',
+          visible: true,
+          locked: false,
+          zLayer: 'underlay',
+          zIndex: 5,
+          xPct: 70,
+          yPct: 12,
+          sizeMm: 26,
+          rotationDeg: 15,
+          opacity: 0.25,
+          scope: { masterClasses: ['chapter-opener'] },
+        },
+        {
+          id: 'd-low',
+          name: '底层',
+          assetId: 'builtin:route-badge',
+          visible: true,
+          locked: false,
+          zLayer: 'underlay',
+          zIndex: 1,
+          xPct: 10,
+          yPct: 10,
+          sizeMm: 20,
+          rotationDeg: 0,
+          opacity: 0.8,
+          scope: { masterClasses: ['chapter-opener'] },
+        },
+      ],
+      snapshots: [],
+    };
+    const blocks: ContentBlock[] = [
+      { id: 'p1', type: 'paragraph', raw: '右对齐正文。' },
+      { id: 'pm1', type: 'poem', raw: '第一句诗\n第二句诗' },
+      { id: 'im1', type: 'image', raw: '', assetId: 'img-1', widthPercent: 60, caption: '插图说明' },
+    ];
+    const typ = generateTypstSource(project, { 'ch-1': blocks }, {
+      includeBleed: true,
+      blockImageMap: { im1: 'images/im1.png' },
+    });
+
+    // 不应再全局泄漏 #set align(right)
+    expect(typ).not.toContain('#set align(right)');
+    expect(typ).toContain('#align(right)[右对齐正文。]');
+    // 关闭奇偶镜像时使用 left / right 边距
+    expect(typ).toContain('left: 26mm, right: 21mm');
+    // 模板装饰与副标题、offsetMm、trackingEm
+    expect(typ).toContain('rect(width: 10mm, height: 0.7mm');
+    expect(typ).toContain('副标题');
+    expect(typ).toContain('move(dx: 1.5mm, dy: -2mm');
+    expect(typ).toContain('tracking: 0.2em');
+    // poem 与 image 块不再被丢弃
+    expect(typ).toContain('第一句诗 \\');
+    expect(typ).toContain('image("images/im1.png", width: 60%)');
+    expect(typ).toContain('插图说明');
+    // builtin:botanical 渲染四角星 SVG 且按 zIndex 排序（d-low 在 d-top 之前）
+    expect(typ).toContain('M4 24C14 24 24 14 24 4');
+    expect(typ).toContain('origin: center + horizon');
+    expect(typ.indexOf('STA.01')).toBeLessThan(typ.indexOf('M4 24C14 24 24 14 24 4'));
   });
 });

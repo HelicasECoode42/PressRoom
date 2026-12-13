@@ -1,0 +1,400 @@
+import { useEffect, useState, type RefObject } from 'react';
+import { pageViews } from '../../core/grid/pageViews';
+import type { GridMetrics } from '../../core/grid/gridCalculator';
+import type { BookProject, ContentBlock, FontDescriptor, PageMasterClass } from '../../core/schema/types';
+import { escapeHtml, getFontCssClass } from './previewText';
+import { chapterAuthor } from '../../core/text/chapterAuthor';
+import { allowsColumnBreak } from '../../core/text/lineBreak';
+
+export interface PaginatedChapterStart {
+  chapterId: string;
+  number: string;
+  title: string;
+  author?: string;
+  pageNumber: number;
+  spreadIndex: number;
+}
+
+interface PaginatedItem {
+  chapterId: string;
+  blockId: string;
+  type: 'chapter-header' | 'section' | 'scene-break' | 'paragraph' | 'letter' | 'poem' | 'image';
+  raw: string;
+  number?: string;
+  title?: string;
+  subtitle?: string;
+  author?: string;
+  signature?: string;
+  date?: string;
+  assetId?: string;
+  widthPercent?: number;
+  caption?: string;
+  isContinuation?: boolean;
+  sliceStart: number;
+  sliceEnd: number;
+}
+
+export interface PaginatedPage {
+  pageNumber: number;
+  chapterId: string;
+  chapterTitle: string;
+  chapterTags: string[];
+  isChapterStart: boolean;
+  hasFootnote: boolean;
+  masterClass: PageMasterClass;
+  heading?: PaginatedItem;
+  columns: PaginatedItem[][];
+}
+
+export interface BlockLocation {
+  chapterId: string;
+  pageNumber: number;
+  spreadIndex: number;
+  sliceStart: number;
+  sliceEnd: number;
+}
+
+export interface PaginationInfo {
+  totalPhysicalPages: number;
+  totalSpreads: number;
+  chapterStarts: PaginatedChapterStart[];
+  blockLocations: Record<string, BlockLocation[]>;
+}
+
+export function useBookPagination(
+  book: BookProject,
+  blocksMap: Record<string, ContentBlock[]>,
+  allFonts: FontDescriptor[],
+  grid: GridMetrics,
+  mm: number,
+  singlePage: boolean,
+  measureRef: RefObject<HTMLDivElement | null>,
+  formatInlineCollapsed: (raw: string, bodyPx: number) => string,
+  onPaginationComputed: (info: PaginationInfo) => void,
+) {
+  const [pages, setPages] = useState<PaginatedPage[]>([]);
+  const [chapterStarts, setChapterStarts] = useState<PaginatedChapterStart[]>([]);
+  // 连续跨页分页引擎（缩小字号、收紧间距、删改文字后，后页自动往前补满！）
+  useEffect(() => {
+    const stage = measureRef.current;
+    if (!stage) return;
+
+    const r = book.style.roles;
+    const colCount = grid.columns;
+    const boxW = +(grid.typeBoxWidthMm * mm).toFixed(2);
+    const colW = colCount === 2 ? Math.max(1, (boxW - 6 * mm) / 2) : boxW;
+    const columnHeight = grid.typeBoxHeightMm * mm;
+    const bodyPx = +(r.body.fontSizePt * 0.352778 * mm).toFixed(2);
+    const paraGapPx = +(book.style.typography.paragraphGapPt * 0.352778 * mm).toFixed(1);
+    const gapPx = +(book.style.typography.sceneBreakGapPt * 0.352778 * mm).toFixed(1);
+    const chNumPx = +(r.chapterNum.fontSizePt * 0.352778 * mm).toFixed(2);
+    const chTitlePx = +(r.chapterTitle.fontSizePt * 0.352778 * mm).toFixed(2);
+    const chAuthorPx = +(r.chapterAuthor.fontSizePt * 0.352778 * mm).toFixed(2);
+    const secNumPx = +(r.sectionNum.fontSizePt * 0.352778 * mm).toFixed(2);
+    const secTitlePx = +(r.sectionTitle.fontSizePt * 0.352778 * mm).toFixed(2);
+
+    const bodyFontClass = getFontCssClass(r.body.fontId, allFonts);
+    const titleFontClass = getFontCssClass(r.chapterTitle.fontId, allFonts);
+    const numberFontClass = getFontCssClass(r.chapterNum.fontId, allFonts);
+    const authorFontClass = getFontCssClass(r.chapterAuthor.fontId, allFonts);
+    const openerDetails = { standard: 0, 'route-modern': 14, 'editorial-sans': 10.5, 'dual-column': 11 };
+
+    stage.style.width = `${colW}px`;
+
+    const measureHtml = (html: string) => {
+      stage.innerHTML = html;
+      return stage.firstElementChild ? stage.firstElementChild.getBoundingClientRect().height : 0;
+    };
+
+    const nextPages: PaginatedPage[] = [];
+    const nextStarts: PaginatedChapterStart[] = [];
+    let curPage: PaginatedPage | null = null;
+    const fnReservePx = book.style.headerFooter.showFootnote ? +(15 * mm).toFixed(1) : 0;
+    const views = pageViews(book.style.toc, grid.foldPanels, singlePage);
+    const startOffsetPage = views.frontPages + 1;
+
+    const openPage = (
+      chId: string,
+      chTitle: string,
+      chTags: string[],
+      chKind: string,
+      isChapterStart: boolean,
+    ) => {
+      if (curPage) nextPages.push(curPage);
+      const pageNumber = startOffsetPage + nextPages.length;
+      const masterClass: PageMasterClass = isChapterStart
+        ? chKind === 'afterword'
+          ? 'back-matter'
+          : chKind === 'interlude'
+            ? 'special-page'
+            : 'chapter-opener'
+        : chKind === 'afterword'
+          ? 'back-matter'
+          : pageNumber % 2 === 1
+            ? 'body-odd'
+            : 'body-even';
+
+      curPage = {
+        pageNumber,
+        chapterId: chId,
+        chapterTitle: chTitle,
+        chapterTags: chTags,
+        isChapterStart,
+        hasFootnote: false,
+        masterClass,
+        columns: Array.from({ length: colCount }, () => []),
+      };
+    };
+
+    for (const chId of book.chapterOrder) {
+      const ch = book.chapters[chId];
+      if (!ch) continue;
+      const chBlocks = blocksMap[chId] ?? [];
+      const author = chapterAuthor(book, ch);
+
+      openPage(chId, ch.title, ch.tags, ch.kind, true);
+      const cp = curPage!;
+      nextStarts.push({
+        chapterId: chId,
+        number: ch.number ?? '',
+        title: ch.title,
+        author,
+        pageNumber: cp.pageNumber,
+        spreadIndex: views.viewForPage(cp.pageNumber),
+      });
+
+      stage.style.width = `${boxW}px`;
+      const headerH = measureHtml(
+        `<div style="padding-bottom:${5.5 * mm + (openerDetails[book.style.templateId] ?? 0)}px">
+          ${ch.number ? `<div class="${numberFontClass}" style="font-size:${chNumPx}px;font-weight:${r.chapterNum.fontWeight};letter-spacing:.24em">${escapeHtml(ch.number)}</div>` : ''}
+          <div class="${titleFontClass}" style="font-size:${chTitlePx}px;font-weight:${r.chapterTitle.fontWeight};margin-top:2px;letter-spacing:.12em">${escapeHtml(ch.title)}</div>
+          ${author ? `<div class="${authorFontClass}" style="font-size:${chAuthorPx}px;font-weight:${r.chapterAuthor.fontWeight};margin-top:4px">文 / ${escapeHtml(author)}</div>` : ''}
+        </div>`,
+      );
+      stage.style.width = `${colW}px`;
+      cp.heading = {
+        chapterId: chId,
+        blockId: `ch-hdr-${chId}`,
+        type: 'chapter-header',
+        raw: ch.title,
+        number: ch.number,
+        title: ch.title,
+        subtitle: ch.subtitle,
+        author,
+        sliceStart: 0,
+        sliceEnd: ch.title.length,
+      };
+
+      const lineHeight = bodyPx * book.style.typography.leadingRatio;
+      const footnoteSpace = chBlocks.some((block) => /\[\^\d+\]/.test(block.raw)) ? fnReservePx : 0;
+      // Keep space for the footnote box even if its reference first appears in the right column.
+      const bodyHeight = columnHeight - footnoteSpace;
+      const measurePara = (txt: string, continuation: boolean) =>
+        measureHtml(
+          `<p class="prose-cn ${bodyFontClass}" style="font-size:${bodyPx}px;line-height:${book.style.typography.leadingRatio};text-indent:${continuation ? 0 : book.style.typography.firstLineIndentEm}em;font-weight:${r.body.fontWeight}">${formatInlineCollapsed(txt, bodyPx) || '&nbsp;'}</p>`,
+        );
+
+      const chapterOpenerHeight = bodyHeight - headerH;
+      let columnLimit = chapterOpenerHeight;
+      if (colCount === 2 && chBlocks.every((block) => block.type === 'paragraph')) {
+        let estimatedHeight = Math.max(0, chBlocks.length - 1) * paraGapPx;
+        for (const block of chBlocks) {
+          if (estimatedHeight > chapterOpenerHeight) break;
+          estimatedHeight += measurePara(block.raw, false);
+        }
+        if (estimatedHeight >= 2 * lineHeight && estimatedHeight <= chapterOpenerHeight) {
+          columnLimit = Math.ceil(estimatedHeight / (2 * lineHeight)) * lineHeight + 0.1;
+        }
+      }
+
+      let columnIndex = 0;
+      let usedHeight = 0;
+      const currentColumn = () => curPage!.columns[columnIndex];
+      const advanceColumn = () => {
+        if (columnIndex + 1 === colCount) {
+          openPage(chId, ch.title, ch.tags, ch.kind, false);
+          columnIndex = 0;
+        } else {
+          columnIndex++;
+        }
+        columnLimit = curPage!.isChapterStart ? chapterOpenerHeight : bodyHeight;
+        usedHeight = 0;
+      };
+
+      for (const block of chBlocks) {
+        if (block.type === 'scene-break' || block.type === 'section' || block.type === 'letter' || block.type === 'poem' || block.type === 'image') {
+          const quotePx = +(r.quote.fontSizePt * 0.352778 * mm).toFixed(2);
+          const quoteFontClass = getFontCssClass(r.quote.fontId, allFonts);
+          const measureBlock = () => {
+            if (block.type === 'scene-break') {
+              return measureHtml(
+                `<div style="padding:${gapPx}px 0;text-align:center;font-size:${secTitlePx}px">${escapeHtml(book.style.typography.sceneBreakSymbol || ' ')}</div>`,
+              );
+            }
+            if (block.type === 'section') {
+              const sectionTop = currentColumn().length > 0 ? 18 * 0.352778 * mm : 0;
+              return measureHtml(
+                `<div style="padding-top:${sectionTop}px;padding-bottom:${10 * 0.352778 * mm}px"><span style="font-size:${secNumPx}px">${escapeHtml(block.number ?? '')}</span> <span style="font-size:${secTitlePx}px">${escapeHtml(block.title ?? block.raw)}</span></div>`,
+              );
+            }
+            if (block.type === 'image') {
+              const estImgH = Math.min(columnLimit * 0.45, +(colW * ((block.widthPercent ?? 80) / 100) * 0.62).toFixed(1));
+              return estImgH + 24;
+            }
+            return measureHtml(
+              `<div class="${quoteFontClass}" style="padding:${8 * 0.352778 * mm}px 1em ${8 * 0.352778 * mm}px 2em;font-size:${quotePx}px;line-height:${book.style.typography.leadingRatio};white-space:pre-wrap">${formatInlineCollapsed(block.raw, quotePx)}${block.signature ? `<div>${escapeHtml(block.signature)}</div>` : ''}${block.date ? `<div>${escapeHtml(block.date)}</div>` : ''}</div>`,
+            );
+          };
+          let height = measureBlock();
+          if (usedHeight + height > columnLimit && (usedHeight > 0 || curPage!.isChapterStart)) {
+            advanceColumn();
+            height = measureBlock();
+          }
+          if (/\[\^\d+\]/.test(block.raw)) curPage!.hasFootnote = true;
+          currentColumn().push({
+            chapterId: chId,
+            blockId: block.id,
+            type: block.type,
+            raw: block.raw,
+            number: block.number,
+            title: block.title,
+            signature: block.signature,
+            date: block.date,
+            assetId: block.assetId,
+            widthPercent: block.widthPercent,
+            caption: block.caption,
+            sliceStart: 0,
+            sliceEnd: block.raw.length,
+          });
+          usedHeight += height;
+          continue;
+        }
+
+        // Build UTF-16 boundaries once so each column can probe just the next few lines.
+        const raw = block.raw;
+        const characters = Array.from(raw);
+        const ends = [0];
+        for (const character of characters) ends.push(ends.at(-1)! + character.length);
+        let start = 0;
+        while (true) {
+          const offset = ends[start];
+          const continuation = start > 0;
+          const previous = currentColumn().at(-1);
+          const gapBefore = previous?.type === 'paragraph' ? paraGapPx : 0;
+          const available = columnLimit - usedHeight - gapBefore;
+          const canAdvance = usedHeight > 0 || curPage!.isChapterStart;
+          if (available + 0.1 < lineHeight && canAdvance) {
+            advanceColumn();
+            continue;
+          }
+
+          const heights = new Map<number, number>();
+          const measureEnd = (end: number) => {
+            const cached = heights.get(end);
+            if (cached !== undefined) return cached;
+            const height = measurePara(raw.slice(offset, ends[end]), continuation);
+            heights.set(end, height);
+            return height;
+          };
+          const last = characters.length;
+          const estimated = Math.max(1, Math.ceil(available / lineHeight * grid.charsPerLine));
+          let upper = Math.min(last, start + estimated);
+          let best = start;
+          while (measureEnd(upper) <= available + 0.1) {
+            best = upper;
+            if (upper === last) break;
+            upper = Math.min(last, start + 2 * (upper - start));
+          }
+          let lower = best + 1;
+          upper -= 1;
+          while (lower <= upper) {
+            const middle = (lower + upper) >> 1;
+            if (measureEnd(middle) <= available + 0.1) {
+              best = middle;
+              lower = middle + 1;
+            } else {
+              upper = middle - 1;
+            }
+          }
+
+          let end = best;
+          if (end !== last) {
+            while (end > start && !allowsColumnBreak(raw, ends[end], characters[end - 1], characters[end] ?? '')) end--;
+            if (end === start && canAdvance) {
+              advanceColumn();
+              continue;
+            }
+            if (end === start) end = Math.max(start + 1, best);
+          }
+          const length = ends[end] - offset;
+          const chunk = raw.slice(offset, ends[end]);
+          if (/\[\^\d+\]/.test(chunk)) curPage!.hasFootnote = true;
+          currentColumn().push({
+            chapterId: chId,
+            blockId: block.id,
+            type: 'paragraph',
+            raw: chunk,
+            isContinuation: continuation,
+            sliceStart: offset,
+            sliceEnd: offset + length,
+          });
+          usedHeight += gapBefore + measureEnd(end);
+          start = end;
+          if (start === characters.length) break;
+          advanceColumn();
+        }
+      }
+    }
+
+    if (curPage) nextPages.push(curPage);
+    stage.innerHTML = '';
+
+    const totalPhysicalPages = views.frontPages + nextPages.length;
+    const totalSpreads = views.viewCount(nextPages.length);
+
+    const blockLocations: Record<string, BlockLocation[]> = {};
+    nextPages.forEach((pg) => {
+      const spreadIdx = views.viewForPage(pg.pageNumber);
+      const items = pg.heading ? [pg.heading, ...pg.columns.flat()] : pg.columns.flat();
+      for (const it of items) {
+        (blockLocations[it.blockId] ??= []).push({
+            chapterId: it.chapterId,
+            pageNumber: pg.pageNumber,
+            spreadIndex: spreadIdx,
+            sliceStart: it.sliceStart,
+            sliceEnd: it.sliceEnd,
+        });
+      }
+    });
+
+    setPages(nextPages);
+    setChapterStarts(nextStarts);
+    onPaginationComputed({ totalPhysicalPages, totalSpreads, chapterStarts: nextStarts, blockLocations });
+  }, [
+    allFonts,
+    blocksMap,
+    book.id,
+    book.isAnthology,
+    book.meta.author,
+    book.meta.hidePersonalByline,
+    book.chapterOrder,
+    book.chapters,
+    book.style.roles,
+    book.style.templateId,
+    book.style.typography,
+    book.style.headerFooter.showFootnote,
+    book.style.toc,
+    formatInlineCollapsed,
+    grid.columns,
+    grid.foldPanels,
+    grid.charsPerLine,
+    grid.typeBoxHeightMm,
+    grid.typeBoxWidthMm,
+    mm,
+    measureRef,
+    singlePage,
+    onPaginationComputed,
+  ]);
+
+  return { pages, chapterStarts };
+}
