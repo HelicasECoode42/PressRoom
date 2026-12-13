@@ -41,7 +41,12 @@ export async function exportTypstProjectZip(
       zip.file(relPath, info.bytes);
     }
   }
-  const mainTyp = generateTypstSource(project, chapterBlocksMap, { includeBleed, decorFileMap, blockImageMap, customFontNames });
+  const mainTyp = generateTypstSource(project, chapterBlocksMap, {
+    includeBleed,
+    decorFileMap,
+    blockImageMap,
+    customFontNames,
+  });
   zip.file('main.typ', mainTyp);
   zip.file(
     'README-PRINT.txt',

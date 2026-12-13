@@ -114,6 +114,21 @@ export function useBookPagination(
     const views = pageViews(book.style.toc, grid.foldPanels, singlePage);
     const startOffsetPage = views.frontPages + 1;
 
+    // 折页开启「第 1 折留作封面」时，只空出第 1 个折面（整张纸的 1/N），正文紧接着从第 2 折起排
+    if (grid.isFold && book.style.paper.foldReserveCoverSide) {
+      nextPages.push({
+        pageNumber: startOffsetPage,
+        chapterId: '__fold-cover__',
+        chapterTitle: '第 1 折封面预留',
+        chapterTags: [],
+        isChapterStart: true,
+        isBlankPad: true,
+        hasFootnote: false,
+        masterClass: 'front-toc',
+        columns: Array.from({ length: colCount }, () => []),
+      });
+    }
+
     const openPage = (
       chId: string,
       chTitle: string,
@@ -397,6 +412,7 @@ export function useBookPagination(
     book.chapters,
     book.style.roles,
     book.style.paper.trailingBlankPages,
+    book.style.paper.foldReserveCoverSide,
     book.style.templateId,
     book.style.typography,
     book.style.headerFooter.showFootnote,

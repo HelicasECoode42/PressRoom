@@ -210,7 +210,7 @@ def check_columns_and_authorship(browser):
     expect(canvas).to_contain_text("双栏送印")
     for paper in ("A5 标准", "A6 口袋", "B5 大开"):
         button(paper).click()
-        page.get_by_label("第 2 组视图", exact=True).click()
+        page.get_by_label("拖动快速翻页", exact=True).fill("1")
         expect(canvas).to_contain_text("双栏送印")
         pieces = []
         while True:
@@ -270,10 +270,10 @@ def check_layout(browser, reduced_motion):
         return page.get_by_role("button", name=name, exact=True)
 
     canvas = page.locator(".book-spread")
-    page.get_by_label("第 1 组视图", exact=True).click()
+    page.get_by_label("拖动快速翻页", exact=True).fill("0")
     page.wait_for_function("!document.querySelector('.page-turn-leaf')")
     before = page.evaluate("window.turns")
-    for title, subtitle in [("现代路线志", "CONTENTS"), ("极简杂志", "EDITORIAL ISSUE"),
+    for title, subtitle in [("现代", "CONTENTS"), ("极简杂志", "EDITORIAL ISSUE"),
                             ("双栏轻刊", "DUAL COLUMN")]:
         page.get_by_label("基础风格").get_by_role("button", name=title, exact=True).click()
         expect(canvas).to_contain_text(subtitle, ignore_case=True)
@@ -306,10 +306,12 @@ def check_layout(browser, reduced_motion):
             assert "欢迎使用" in text
     button("恢复对页").click()
     button("N 折页").click()
+    button("折页设置 →").click()
     for panels in (2, 3, 4, 5, 6):
         button(str(panels)).click()
         expect(canvas.locator(".page-sheet")).to_have_count(panels)
-    button("A3横").click()
+    button("A3 横").click()
+    button("完成").click()
     expect(page.get_by_text("6折 · 单折 70×297mm", exact=True)).to_be_visible()
     button("目录").click()
     expect(page.get_by_role("button", name=re.compile("目录与留白页"))).to_have_count(0)
@@ -343,7 +345,9 @@ def check_layout(browser, reduced_motion):
     button("确认替换").click()
     expect(page.get_by_label("全书字数")).to_have_text("全书 35 字")
     button("N 折页").click()
+    button("折页设置 →").click()
     button("3").click()
+    button("完成").click()
     button("目录").click()
     page.get_by_role("button", name=re.compile("折面7.*p.7$")).click()
     expect(canvas.locator(".page-sheet").first).to_contain_text("第7面正文")

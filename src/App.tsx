@@ -544,8 +544,8 @@ export default function App() {
     }
   };
 
-  // 支持一次批量导入多张装饰图片（持久存入 IndexedDB，不覆盖已有图层）
-  const handleUploadDecorImages = async (files: FileList | null) => {
+  // 支持一次批量导入多张装饰图或满幅背景铺底图（统一走 DecorationLayer 逻辑，可自由拖拽/缩放/旋转）
+  const handleUploadDecorImages = async (files: FileList | null, asBackground = false) => {
     if (!files || files.length === 0) return;
     const ALLOWED_IMAGE = /^image\/(png|jpeg|webp|gif|svg\+xml)$/;
     const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
@@ -599,21 +599,46 @@ export default function App() {
       }
 
       setDecorUploadUrls((prev) => ({ ...prev, [assetId]: trackObjectUrl(objectUrl) }));
-      store.addDecorLayer({
-        id: layerId,
-        name: file.name.replace(/\.[^.]+$/, ''),
-        assetId,
-        visible: true,
-        locked: false,
-        zLayer: 'overlay',
-        zIndex: baseCount + created + 1,
-        xPct: Math.min(72, 18 + ((baseCount + created) % 5) * 12),
-        yPct: Math.min(74, 14 + ((baseCount + created) % 4) * 14),
-        sizeMm: 30,
-        rotationDeg: 0,
-        opacity: 0.78,
-        scope: { masterClasses: ['chapter-opener', 'body-odd'] },
-      });
+      const fullBgWidthMm = Math.round(
+        grid.isFold
+          ? (activeBook.style.paper.foldSheetMm?.width ?? 297) + grid.bleedMm * 2
+          : grid.sheetWidthMm,
+      );
+      store.addDecorLayer(
+        asBackground
+          ? {
+              id: layerId,
+              name: `背景 · ${file.name.replace(/\.[^.]+$/, '')}`,
+              assetId,
+              visible: true,
+              locked: false,
+              zLayer: 'underlay',
+              zIndex: 0,
+              xPct: 0,
+              yPct: 0,
+              sizeMm: Math.max(80, Math.min(420, fullBgWidthMm)),
+              rotationDeg: 0,
+              opacity: 0.35,
+              scope: {
+                masterClasses: ['front-toc', 'chapter-opener', 'body-even', 'body-odd', 'special-page', 'back-matter'],
+              },
+            }
+          : {
+              id: layerId,
+              name: file.name.replace(/\.[^.]+$/, ''),
+              assetId,
+              visible: true,
+              locked: false,
+              zLayer: 'overlay',
+              zIndex: baseCount + created + 1,
+              xPct: Math.min(72, 18 + ((baseCount + created) % 5) * 12),
+              yPct: Math.min(74, 14 + ((baseCount + created) % 4) * 14),
+              sizeMm: 30,
+              rotationDeg: 0,
+              opacity: 0.78,
+              scope: { masterClasses: ['chapter-opener', 'body-odd'] },
+            },
+      );
       lastCreatedId = layerId;
       created += 1;
     }
@@ -864,7 +889,10 @@ export default function App() {
   };
 
   const hasUnsafeDecor = activeBook.decorLayers.some(
-    (layer) => layer.visible && (layer.xPct < 5 || layer.xPct > 84 || layer.yPct < 5 || layer.yPct > 86),
+    (layer) =>
+      layer.visible &&
+      !(layer.zLayer === 'underlay' && layer.sizeMm >= 120) &&
+      (layer.xPct < 5 || layer.xPct > 84 || layer.yPct < 5 || layer.yPct > 86),
   );
   const printSpec = useMemo(
     () => evaluatePrintSpec(activeBook.style, totalPages),
@@ -1471,16 +1499,16 @@ export default function App() {
                     })}
                   </div>
 
-                  {/* 无料折页紧凑入口：完整配置移至独立弹窗，不撑长右侧栏 */}
+                  {/* 无料折页紧凑入口：完整配置移至独立双栏弹窗，不撑长右侧栏 */}
                   {activeBook.style.paper.size === 'fold' && (
-                    <div className="p-2 rounded-lg bg-amber-50/80 border border-amber-200 flex items-center justify-between gap-2 text-[11px]">
+                    <div className="p-2.5 rounded-lg bg-stone-50 border border-stone-200 flex items-center justify-between gap-2 text-[11px]">
                       <div className="min-w-0">
-                        <div className="font-medium text-amber-950 truncate">
+                        <div className="font-medium text-stone-800 truncate">
                           {activeBook.style.paper.foldKind === 'tri-roll'
-                            ? 'A4 包心三折页 (97/100/100mm)'
+                            ? '包心三折页（卷折）'
                             : `等宽风琴 ${activeBook.style.paper.foldPanels ?? 3} 折`}
                         </div>
-                        <div className="text-[10px] font-mono text-amber-800/80">
+                        <div className="text-[10px] font-mono text-stone-500">
                           {activeBook.style.paper.foldSheetMm?.width ?? 297}×{activeBook.style.paper.foldSheetMm?.height ?? 210}mm · 3mm外出血
                         </div>
                       </div>
@@ -1885,20 +1913,35 @@ export default function App() {
 
             {inspTab === 'decor' && (
               <div className="space-y-3.5">
-                <label className="block p-3 rounded-lg border border-dashed border-stone-300 bg-stone-50 text-center cursor-pointer hover:bg-stone-100 transition">
-                  <div className="font-medium text-stone-800">+ 批量导入多张 PNG / JPG / SVG 装饰图</div>
-                  <div className="text-[11px] text-stone-500 mt-0.5">支持一次多选；画布内直接拖动位置、拉右下角缩放尺寸</div>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    className="hidden"
-                    onChange={(e) => {
-                      void handleUploadDecorImages(e.target.files);
-                      e.currentTarget.value = '';
-                    }}
-                  />
-                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <label className="block p-2.5 rounded-lg border border-dashed border-stone-300 bg-stone-50 text-center cursor-pointer hover:bg-stone-100 transition">
+                    <div className="font-medium text-stone-800">+ 装饰图 / 水印</div>
+                    <div className="text-[10px] text-stone-500 mt-0.5">支持多选 · 自由拖放</div>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleUploadDecorImages(e.target.files, false);
+                        e.currentTarget.value = '';
+                      }}
+                    />
+                  </label>
+                  <label className="block p-2.5 rounded-lg border border-dashed border-stone-300 bg-stone-50 text-center cursor-pointer hover:bg-stone-100 transition">
+                    <div className="font-medium text-stone-800">+ 满幅背景铺底</div>
+                    <div className="text-[10px] text-stone-500 mt-0.5">置于底层 · 同调装饰</div>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleUploadDecorImages(e.target.files, true);
+                        e.currentTarget.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
 
                 {/* 多图层管理列表 */}
                 <div className="space-y-1.5">
@@ -2004,7 +2047,7 @@ export default function App() {
 
                     <div>
                       <div className="flex justify-between mb-1"><span className="text-stone-500">尺寸大小（也可在画布直接拖角点）</span><span className="font-mono">{activeDecor.sizeMm} mm</span></div>
-                      <input type="range" min={8} max={120} value={activeDecor.sizeMm} onChange={(e) => store.updateDecorLayer(activeDecor.id, { sizeMm: Number(e.target.value) })} className="w-full studio-range" />
+                      <input type="range" min={8} max={420} value={activeDecor.sizeMm} onChange={(e) => store.updateDecorLayer(activeDecor.id, { sizeMm: Number(e.target.value) })} className="w-full studio-range" />
                     </div>
 
                     <div>
@@ -2116,13 +2159,16 @@ export default function App() {
       {foldModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="fixed inset-0 bg-black/40 backdrop-blur-[1px]" onClick={() => setFoldModalOpen(false)} />
-          <div className="relative z-10 w-full max-w-md bg-white rounded-xl border border-stone-200 shadow-2xl p-4 space-y-3 text-xs">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-stone-900">同人无料折页配置</h2>
+          <div className="relative z-10 w-full max-w-2xl max-h-[90dvh] overflow-y-auto bg-white rounded-xl border border-stone-200 shadow-2xl p-5 space-y-4 text-xs">
+            <div className="flex items-center justify-between pb-2.5 border-b border-stone-200">
+              <div>
+                <h2 className="text-sm font-semibold text-stone-900">同人无料折页配置</h2>
+                <p className="text-[11px] text-stone-500 mt-0.5">支持任意展开纸张自动重算折面宽、正面封面预留与整张含 3mm 出血铺底图</p>
+              </div>
               <button
                 type="button"
                 onClick={() => setFoldModalOpen(false)}
-                className="px-2 py-1 rounded hover:bg-stone-100 text-stone-500"
+                className="px-3 py-1.5 rounded-md bg-stone-900 text-white hover:bg-stone-800 font-medium"
               >
                 完成
               </button>
@@ -2134,6 +2180,11 @@ export default function App() {
                   updater(s.paper);
                 })
               }
+              onOpenDecorPanel={() => {
+                setFoldModalOpen(false);
+                store.setMode('decor');
+                setInspTab('decor');
+              }}
             />
           </div>
         </div>

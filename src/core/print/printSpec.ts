@@ -74,6 +74,15 @@ export function evaluatePrintSpec(style: BookStyle, totalPhysicalPages: number):
   const issues: PrintSpecIssue[] = [];
 
   if (grid.isFold) {
+    const maxPanels = grid.foldPanels * 2; // 单张纸正反双面 = 2 × N 折
+    if (pages > maxPanels) {
+      issues.push({
+        code: 'PRINT-FOLD-OVERFLOW',
+        severity: 'error',
+        title: `折页超过 1 张纸容量（当前 ${pages} 折 / 上限 ${maxPanels} 折）`,
+        detail: `无料折页仅限单张正反双面（共 ${maxPanels} 折）。当前内容已超出，建议调小字号/精简篇幅，或改用「骑马钉 / 无线胶装」书册。`,
+      });
+    }
     return {
       bindingLabel: '无料折页',
       isFold: true,
@@ -81,7 +90,7 @@ export function evaluatePrintSpec(style: BookStyle, totalPhysicalPages: number):
       trimHeightMm: grid.trimHeightMm,
       sheetWidthMm: +(style.paper.foldSheetMm?.width ?? 297) + grid.bleedMm * 2,
       sheetHeightMm: grid.sheetHeightMm,
-      bleedNote: `整张展开四周固定 ${grid.bleedMm}mm 出血`,
+      bleedNote: `单张正反双面（上限 ${maxPanels} 折）· 四周固定 ${grid.bleedMm}mm 出血`,
       totalPages: pages,
       estimatedSpineMm: 0,
       padPagesNeeded: 0,

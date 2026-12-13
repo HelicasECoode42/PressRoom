@@ -45,6 +45,8 @@ interface Props {
 const CN_NUMS = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 
 function isDecorUnsafe(layer: DecorationLayer): boolean {
+  // 满幅铺底背景图（≥120mm 且置于底层）天然铺到出血边，不报裁切告警
+  if (layer.zLayer === 'underlay' && layer.sizeMm >= 120) return false;
   return layer.visible && (layer.xPct < 5 || layer.xPct > 84 || layer.yPct < 5 || layer.yPct > 86);
 }
 
@@ -321,7 +323,7 @@ export function BookSpreadCanvas({
     e.preventDefault();
     onSelectDecor(layer.id);
     const node = e.currentTarget;
-    const pageEl = node.closest('.page-sheet') as HTMLElement | null;
+    const pageEl = (grid.isFold ? node.closest('.book-spread') : node.closest('.page-sheet')) as HTMLElement | null;
     if (!pageEl) return;
 
     node.classList.add('is-dragging');
@@ -348,11 +350,11 @@ export function BookSpreadCanvas({
 
     const onMove = (ev: PointerEvent) => {
       const rc = pageEl.getBoundingClientRect();
-      curX = Math.max(0, Math.min(88, +(origX + ((ev.clientX - startX) / rc.width) * 100).toFixed(1)));
-      curY = Math.max(0, Math.min(90, +(origY + ((ev.clientY - startY) / rc.height) * 100).toFixed(1)));
+      curX = Math.max(-30, Math.min(95, +(origX + ((ev.clientX - startX) / rc.width) * 100).toFixed(1)));
+      curY = Math.max(-30, Math.min(95, +(origY + ((ev.clientY - startY) / rc.height) * 100).toFixed(1)));
       node.style.left = `${curX}%`;
       node.style.top = `${curY}%`;
-      node.classList.toggle('is-unsafe', curX < 5 || curX > 84 || curY < 5 || curY > 86);
+      node.classList.toggle('is-unsafe', layer.sizeMm < 120 && (curX < 5 || curX > 84 || curY < 5 || curY > 86));
     };
 
     const restZ = layer.zLayer === 'underlay' ? '0' : '20';
@@ -409,7 +411,7 @@ export function BookSpreadCanvas({
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
       const deltaPx = (dx + dy) * 0.65;
-      curMm = Math.max(8, Math.min(120, Math.round(origMm + deltaPx / mm)));
+      curMm = Math.max(8, Math.min(420, Math.round(origMm + deltaPx / mm)));
       const nextPx = +(curMm * mm).toFixed(1);
       if (mediaEl) {
         mediaEl.style.width = `${nextPx}px`;
@@ -535,7 +537,7 @@ export function BookSpreadCanvas({
       insideBleedMm={insideBleedMm} outsideBleedMm={outsideBleedMm} />
   );
 
-  const renderBodyPage = (pageObj: PaginatedPage | null, isRight: boolean) => {
+  const renderBodyPage = (pageObj: PaginatedPage | null, isRight: boolean, skipDecor = false) => {
     const r = book.style.roles;
     const bodyPx = +(r.body.fontSizePt * 0.352778 * mm).toFixed(2);
     const paraGapPx = +(effectiveParaGap * 0.352778 * mm).toFixed(1);
@@ -558,13 +560,22 @@ export function BookSpreadCanvas({
     const boxB = +((grid.bleedMm + book.style.margins.bottomMm) * mm).toFixed(2);
 
     if (!pageObj || pageObj.isBlankPad) {
+      const isFoldCoverReserve = pageObj?.chapterId === '__fold-cover__';
       return (
         <div
-          className="page-inner relative z-10 h-full flex flex-col items-center justify-center gap-1 tracking-[0.25em] text-[#bcb7ae] font-serif-sc"
+          className="page-inner relative z-10 h-full flex flex-col items-center justify-center gap-1 tracking-[0.2em] text-[#9b958b] font-serif-sc"
           style={{ fontSize: `${headPx}px` }}
         >
-          <span>{pageObj?.isBlankPad ? '空白补页（送印计页）' : '空白尾页'}</span>
-          {pageObj?.isBlankPad && <span className="font-mono text-[10px] tracking-normal">p.{pageObj.pageNumber}</span>}
+          <span>
+            {isFoldCoverReserve
+              ? '第 1 折 · 封面预留'
+              : pageObj?.isBlankPad
+                ? '空白补页（送印计页）'
+                : '空白尾页'}
+          </span>
+          {pageObj?.isBlankPad && !isFoldCoverReserve && (
+            <span className="font-mono text-[10px] tracking-normal">p.{pageObj.pageNumber}</span>
+          )}
         </div>
       );
     }
@@ -1052,7 +1063,7 @@ export function BookSpreadCanvas({
             </div>
           )}
         </div>
-        {renderDecorNodes(pageObj.pageNumber, pageObj.masterClass, pageObj.chapterId, pageObj.chapterTags)}
+        {!skipDecor && renderDecorNodes(pageObj.pageNumber, pageObj.masterClass, pageObj.chapterId, pageObj.chapterTags)}
         {renderGuides(isRight)}
       </>
     );
@@ -1186,10 +1197,10 @@ export function BookSpreadCanvas({
         </button>
 
         {grid.isFold && foldSide ? (
-          /* 同人无料折页展开视图（支持等宽风琴折 / 包心三折页 97+100+100mm + 正反折面标注） */
+          /* 同人无料折页展开视图：背景与装饰图铺在整张展开大纸层，跨全部折面无缝衔接，与 Typst PDF 一致 */
           <div
             ref={bookContainerRef}
-            className="flex-1 grid book-spread rounded-[2px]"
+            className="flex-1 grid book-spread rounded-[2px] relative overflow-hidden"
             style={{
               gridTemplateColumns: `${grid.bleedMm}fr ${foldSide.panels.map((p) => `minmax(0, ${p.widthMm}fr)`).join(' ')} ${grid.bleedMm}fr`,
               background: book.style.paper.paperBgPreview,
@@ -1202,15 +1213,15 @@ export function BookSpreadCanvas({
               return (
                 <div
                   key={pIdx}
-                  className="page-sheet relative"
+                  className="page-sheet relative z-10"
                   style={{
                     aspectRatio: panelAspect,
                     gridColumn: pIdx + 2,
-                    background: book.style.paper.paperBgPreview,
+                    background: 'transparent',
                     boxShadow: isOddPanel ? 'inset 0 0 24px rgba(0,0,0,0.035)' : undefined,
                   }}
                 >
-                  {renderBodyPage(pg, true)}
+                  {renderBodyPage(pg, true, true)}
                   {pIdx > 0 && <div aria-hidden="true" className="absolute inset-y-0 left-0 border-l border-dashed border-stone-400/60 pointer-events-none" />}
                   <span className="absolute top-1 right-1 text-[8px] font-mono text-amber-900/80 bg-amber-50/90 border border-amber-200/70 px-1 py-0.5 rounded-xs pointer-events-none z-30">
                     {panel.label} · {panel.widthMm}mm
@@ -1223,6 +1234,12 @@ export function BookSpreadCanvas({
                 </div>
               );
             })}
+            {renderDecorNodes(
+              safeSpread + 1,
+              foldSide.isFront ? 'chapter-opener' : 'body-even',
+              pages[bodyIdxL]?.chapterId,
+              pages[bodyIdxL]?.chapterTags,
+            )}
           </div>
         ) : (
           <div

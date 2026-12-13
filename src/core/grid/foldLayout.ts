@@ -68,8 +68,8 @@ export function computeFoldSideLayout(style: BookStyle, sideIndex: number): Fold
     return {
       index: i,
       widthMm: panelW,
-      label: `${isFront ? '正面' : '反面'}第 ${i + 1} 折`,
-      role: 'body',
+      label: isFront && i === 0 && style.paper.foldReserveCoverSide ? '封面（第 1 折）' : `${isFront ? '正面' : '反面'}第 ${i + 1} 折`,
+      role: isFront && i === 0 && style.paper.foldReserveCoverSide ? 'front' : 'body',
     };
   });
   const creaseOffsetsMm: number[] = [];

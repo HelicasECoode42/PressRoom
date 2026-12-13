@@ -361,6 +361,11 @@ export function generateTypstSource(
     ``,
   ];
 
+  // 折页模式若开启「第 1 折留作封面」，只空出第 1 栏（整张纸的 1/N），正文紧接着从第 2 折起排
+  if (grid.isFold && style.paper.foldReserveCoverSide) {
+    lines.push(`#colbreak()`);
+  }
+
   // 目录页（N 折页模式下跳过独立书册目录页）
   if (style.toc.enabled && !grid.isFold) {
     lines.push(

@@ -91,6 +91,7 @@ describe('Typst WASM real PDF compilation', () => {
     foldStyle.paper.size = 'fold';
     foldStyle.paper.foldKind = 'tri-roll';
     foldStyle.paper.foldPanels = 3;
+    foldStyle.paper.foldReserveCoverSide = true;
     foldStyle.paper.foldSheetMm = { width: 297, height: 210 };
     const foldProject: BookProject = {
       id: 'bk-fold',

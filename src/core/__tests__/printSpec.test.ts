@@ -46,4 +46,14 @@ describe('evaluatePrintSpec', () => {
     expect(spec.issues.map((i) => i.code)).toEqual(['PRINT-SEWN-SIGNATURE']);
     expect(spec.estimatedSpineMm).toBeGreaterThan(6);
   });
+
+  it('flags fold mode when panels exceed 1 physical sheet (2 * N panels)', () => {
+    const style = createStandardStyle();
+    style.paper.size = 'fold';
+    style.paper.foldPanels = 3;
+
+    expect(evaluatePrintSpec(style, 6).issues).toEqual([]);
+    const overflow = evaluatePrintSpec(style, 7);
+    expect(overflow.issues.some((i) => i.code === 'PRINT-FOLD-OVERFLOW' && i.severity === 'error')).toBe(true);
+  });
 });
