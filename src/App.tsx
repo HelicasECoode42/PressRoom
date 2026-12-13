@@ -28,6 +28,7 @@ import { pageViews } from './core/grid/pageViews';
 import {
   BUILTIN_FONTS,
   PAGE_MASTER_META,
+  createAo3ClassicStyle,
   createDualColumnStyle,
   createEditorialSansStyle,
   createRouteModernStyle,
@@ -113,6 +114,7 @@ const QUICK_TEMPLATES = {
   'route-modern': { name: '现代', create: createRouteModernStyle },
   'editorial-sans': { name: '极简杂志', create: createEditorialSansStyle },
   'dual-column': { name: '双栏轻刊', create: createDualColumnStyle },
+  'ao3-classic': { name: 'AO3', create: createAo3ClassicStyle },
 } satisfies Record<TemplateId, { name: string; create: typeof createStandardStyle }>;
 
 export default function App() {
@@ -1631,12 +1633,13 @@ export default function App() {
                   </div>
                 )}
 
-                <div className="flex items-center justify-between">
-                  <span className="text-stone-500">主题点缀色</span>
-                  <div className="flex items-center gap-2">
-                    {['#1f1f1f', '#970101', '#2c4c64', '#4d5e48', '#6b4e71'].map((c) => (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-stone-500 shrink-0">主题点缀色</span>
+                  <div className="flex items-center gap-1.5">
+                    {['#1f1f1f', '#990000', '#2c4c64', '#4d5e48', '#6b4e71', '#8b5a2b'].map((c) => (
                       <button
                         key={c}
+                        title={c}
                         onClick={() => {
                           store.updateStyle((s) => {
                             s.typography.accentColor = c;
@@ -1645,11 +1648,30 @@ export default function App() {
                           });
                         }}
                         className={`w-4 h-4 rounded-full ring-offset-2 ${
-                          activeBook.style.typography.accentColor === c ? 'ring-2 ring-stone-900' : ''
+                          activeBook.style.typography.accentColor.toLowerCase() === c ? 'ring-2 ring-stone-900' : ''
                         }`}
                         style={{ background: c }}
                       />
                     ))}
+                    <label
+                      title="自定义任意主题色"
+                      className="w-5 h-5 rounded-full border border-stone-300 flex items-center justify-center cursor-pointer overflow-hidden bg-white hover:border-stone-500"
+                    >
+                      <input
+                        type="color"
+                        aria-label="自定义主题点缀色"
+                        value={activeBook.style.typography.accentColor}
+                        onChange={(e) => {
+                          const c = e.target.value;
+                          store.updateStyle((s) => {
+                            s.typography.accentColor = c;
+                            s.roles.sectionNum.color = c;
+                            s.roles.chapterNum.color = c;
+                          });
+                        }}
+                        className="w-6 h-6 p-0 border-0 cursor-pointer bg-transparent"
+                      />
+                    </label>
                   </div>
                 </div>
 

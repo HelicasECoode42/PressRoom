@@ -172,6 +172,7 @@ export function splitMarkdownToChapters(
   let curBlocks: ContentBlock[] = [];
   let seq = 0;
   let paragraphBuffer: string[] = [];
+  let quoteBuffer: string[] = [];
 
   const flushParagraph = () => {
     if (paragraphBuffer.length === 0) return;
@@ -179,8 +180,19 @@ export function splitMarkdownToChapters(
     paragraphBuffer = [];
   };
 
-  const pushChapterIfNonEmpty = () => {
+  const flushQuote = () => {
+    if (quoteBuffer.length === 0) return;
+    curBlocks.push({ id: `blk-${++seq}`, type: 'letter', raw: quoteBuffer.join('\n') });
+    quoteBuffer = [];
+  };
+
+  const flushAll = () => {
     flushParagraph();
+    flushQuote();
+  };
+
+  const pushChapterIfNonEmpty = () => {
+    flushAll();
     if (curBlocks.length > 0) {
       chapters.push({ title: curTitle, blocks: curBlocks });
     }
@@ -189,10 +201,19 @@ export function splitMarkdownToChapters(
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line) {
-      // 空行是段落边界，两种模式下都断开
-      flushParagraph();
+      // 空行是段落与引用边界，两种模式下都断开
+      flushAll();
       continue;
     }
+
+    // 识别 Markdown 引用块：> 摘要 / 作者注释 / 书信
+    const quoteMatch = line.match(/^>\s?(.*)$/);
+    if (quoteMatch) {
+      flushParagraph();
+      quoteBuffer.push(quoteMatch[1]);
+      continue;
+    }
+    flushQuote();
 
     // 识别一级章标题：# 标题 或 第X章
     const h1 = line.match(/^#\s+(.+)$/) || line.match(/^(第[一二三四五六七八九十百千万0-9]+[章回卷节]\s*.*)$/);
@@ -206,7 +227,7 @@ export function splitMarkdownToChapters(
     // 识别二级小节：## 01 蛋糕
     const h2 = line.match(/^##\s+(.+)$/);
     if (h2) {
-      flushParagraph();
+      flushAll();
       const parts = h2[1].trim().split(/\s+/);
       curBlocks.push({
         id: `blk-${++seq}`,
@@ -220,7 +241,7 @@ export function splitMarkdownToChapters(
 
     // 识别转场符
     if (/^(-{3,}|\*{3,}|={3,}|·\s*·\s*·)$/.test(line)) {
-      flushParagraph();
+      flushAll();
       curBlocks.push({ id: `blk-${++seq}`, type: 'scene-break', raw: '' });
       continue;
     }

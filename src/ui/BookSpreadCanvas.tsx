@@ -600,6 +600,7 @@ export function BookSpreadCanvas({
       const isRoute = book.style.templateId === 'route-modern';
       const isEditorial = book.style.templateId === 'editorial-sans';
       const isDual = book.style.templateId === 'dual-column';
+      const isAo3 = book.style.templateId === 'ao3-classic';
       const chNumAlign = r.chapterNum.align === 'justify' ? 'left' : r.chapterNum.align;
       const chTitleAlign = r.chapterTitle.align === 'justify' ? 'left' : r.chapterTitle.align;
       const chAuthorAlign = r.chapterAuthor.align === 'justify' ? 'left' : r.chapterAuthor.align;
@@ -703,6 +704,15 @@ export function BookSpreadCanvas({
               }}
             />
           )}
+          {isAo3 && (
+            <div
+              className="mx-auto mt-2"
+              style={{
+                width: `${(36 * mm).toFixed(1)}px`,
+                borderTop: `0.8px solid ${book.style.typography.accentColor}`,
+              }}
+            />
+          )}
         </div>
       );
     }
@@ -803,13 +813,16 @@ export function BookSpreadCanvas({
 
     if (item.type === 'letter' || item.type === 'poem') {
       const padY = +(8 * 0.352778 * mm).toFixed(1);
+      const isAo3Quote = item.type === 'letter' && book.style.templateId === 'ao3-classic';
       return (
         <div
           key={item.blockId}
           data-bid={item.blockId}
           className={quoteFontClass}
           style={{
-            padding: item.type === 'poem' ? `${padY}px 1.5em` : `${padY}px 1em ${padY}px 2em`,
+            padding: item.type === 'poem' ? `${padY}px 1.5em` : isAo3Quote ? `${padY}px 0.8em ${padY}px 1.1em` : `${padY}px 1em ${padY}px 2em`,
+            marginLeft: isAo3Quote ? '0.6em' : undefined,
+            borderLeft: isAo3Quote ? `1.5px solid ${book.style.typography.accentColor}77` : undefined,
             fontSize: `${quotePx}px`,
             lineHeight: book.style.typography.leadingRatio,
             color: r.quote.color,

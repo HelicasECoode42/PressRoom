@@ -248,6 +248,53 @@ export function createDualColumnStyle(): BookStyle {
   };
 }
 
+export function createAo3ClassicStyle(): BookStyle {
+  const base = createStandardStyle();
+  return {
+    ...base,
+    templateId: 'ao3-classic',
+    paper: { ...base.paper, columns: 1, paperBgPreview: '#FFFFFF' },
+    margins: { ...base.margins, topMm: 22, bottomMm: 22, insideMm: 22, outsideMm: 18 },
+    typography: {
+      ...base.typography,
+      leadingRatio: 1.65,
+      paragraphGapPt: 8,
+      firstLineIndentEm: 0,
+      sceneBreakGapPt: 16,
+      sceneBreakSymbol: '—',
+      accentColor: '#990000',
+    },
+    headerFooter: {
+      ...base.headerFooter,
+      headerLineStyle: 'solid',
+      pageNumPos: 'center',
+      pageNumFmt: 'arabic',
+      footnoteStyle: 'bracket',
+    },
+    toc: {
+      enabled: true,
+      versoBlank: true,
+      title: 'Archive Index',
+      subtitle: 'CHAPTERS',
+      style: 'standard',
+    },
+    roles: {
+      ...base.roles,
+      chapterNum: { fontId: 'cormorant-garamond', fontWeight: 600, fontSizePt: 9.5, color: '#990000', align: 'center', trackingEm: 0.16 },
+      chapterTitle: { fontId: 'source-han-serif-sc', fontWeight: 700, fontSizePt: 15.5, color: '#2a2a2a', align: 'center' },
+      chapterAuthor: { fontId: 'source-han-serif-sc', fontWeight: 400, fontSizePt: 8.5, color: '#555555', align: 'center' },
+      sectionNum: { fontId: 'cormorant-garamond', fontWeight: 600, fontSizePt: 11, color: '#990000', align: 'left' },
+      sectionTitle: { fontId: 'source-han-serif-sc', fontWeight: 600, fontSizePt: 11, color: '#2a2a2a', align: 'left' },
+      body: { fontId: 'source-han-sans-sc', fontWeight: 400, fontSizePt: 9.25, color: '#2a2a2a', align: 'justify' },
+      bodyStrong: { fontId: 'source-han-sans-sc', fontWeight: 700, fontSizePt: 9.25, color: '#1a1a1a', align: 'justify' },
+      quote: { fontId: 'source-han-serif-sc', fontWeight: 400, fontSizePt: 8.75, color: '#444444', align: 'left' },
+      footnote: { fontId: 'source-han-sans-sc', fontWeight: 400, fontSizePt: 7.5, color: '#555555', align: 'left' },
+      header: { fontId: 'source-han-serif-sc', fontWeight: 400, fontSizePt: 7.5, color: '#777777', align: 'left' },
+      pageNum: { fontId: 'cormorant-garamond', fontWeight: 400, fontSizePt: 8, color: '#777777', align: 'center' },
+    },
+  };
+}
+
 export function createBuiltinTemplates(): TemplateRecord[] {
   const now = Date.now();
   return [
@@ -318,6 +365,18 @@ export function createBuiltinTemplates(): TemplateRecord[] {
       styleSnapshot: createEditorialSansStyle(),
       decorLayers: [],
       requiredFontIds: ['source-han-sans-sc'],
+    },
+    {
+      id: 'builtin-ao3-classic',
+      name: 'AO3 档案风',
+      source: 'builtin',
+      favorite: true,
+      tags: ['A5', 'AO3', '无缩进段距', '论文感'],
+      createdAt: now,
+      updatedAt: now,
+      styleSnapshot: createAo3ClassicStyle(),
+      decorLayers: [],
+      requiredFontIds: ['source-han-sans-sc', 'source-han-serif-sc', 'cormorant-garamond'],
     },
     {
       id: 'builtin-dual-column',

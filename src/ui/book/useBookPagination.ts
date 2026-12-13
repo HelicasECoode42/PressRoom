@@ -98,7 +98,7 @@ export function useBookPagination(
     const titleFontClass = getFontCssClass(r.chapterTitle.fontId, allFonts);
     const numberFontClass = getFontCssClass(r.chapterNum.fontId, allFonts);
     const authorFontClass = getFontCssClass(r.chapterAuthor.fontId, allFonts);
-    const openerDetails = { standard: 0, 'route-modern': 14, 'editorial-sans': 10.5, 'dual-column': 11 };
+    const openerDetails = { standard: 0, 'route-modern': 14, 'editorial-sans': 10.5, 'dual-column': 11, 'ao3-classic': 9 };
 
     stage.style.width = `${colW}px`;
 

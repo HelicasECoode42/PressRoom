@@ -1,4 +1,4 @@
-export type TemplateId = 'standard' | 'route-modern' | 'editorial-sans' | 'dual-column';
+export type TemplateId = 'standard' | 'route-modern' | 'editorial-sans' | 'dual-column' | 'ao3-classic';
 export type CanvasEditMode = 'preview' | 'text' | 'spacing' | 'decor';
 export type BindingType = 'perfect' | 'smyth-sewn' | 'saddle-stitch' | 'exposed-spine';
 export type PaperSize = 'a5' | 'b6' | 'a6' | 'b5' | 'fold' | 'custom';

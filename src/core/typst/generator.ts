@@ -449,6 +449,9 @@ export function generateTypstSource(
       if (style.templateId === 'dual-column') {
         return `  #v(4pt)\n  #align(center)[#stack(dir: ttb, spacing: 1.5pt, line(length: 24mm, stroke: 0.8pt + rgb("${style.typography.accentColor}")), line(length: 24mm, stroke: 0.45pt + rgb("${style.typography.accentColor}")))]`;
       }
+      if (style.templateId === 'ao3-classic') {
+        return `  #v(4pt)\n  #align(center)[#line(length: 36mm, stroke: 0.65pt + rgb("${style.typography.accentColor}"))]`;
+      }
       return '';
     })();
 
@@ -489,14 +492,25 @@ export function generateTypstSource(
         );
       } else if (blk.type === 'letter') {
         const letterBody = renderInlineToTypst(blk.raw, { showFootnote: style.headerFooter.showFootnote }).replace(/\r?\n/g, ' \\\n  ');
-        lines.push(
-          `#pad(left: 2em, right: 1em, top: 8pt, bottom: 8pt)[`,
-          `  #set par(first-line-indent: 0em, justify: ${style.roles.quote.align === 'justify' ? 'true' : 'false'})`,
-          `  #align(${quoteAlign})[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}")${formatTrackingArg(style.roles.quote.trackingEm)})[${letterBody}]]`,
-          blk.signature ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, fill: rgb("${style.roles.quote.color}"))[${escapeTypstText(blk.signature)}]]` : '',
-          blk.date ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${Math.max(7.5, +(style.roles.quote.fontSizePt - 0.5).toFixed(1))}pt, fill: luma(45%))[${escapeTypstText(blk.date)}]]` : '',
-          `]`,
-        );
+        if (style.templateId === 'ao3-classic') {
+          lines.push(
+            `#pad(left: 0.6em, top: 8pt, bottom: 8pt)[#block(width: 100%, inset: (left: 1.1em, right: 0.8em, y: 2pt), stroke: (left: 1.4pt + rgb("${style.typography.accentColor}").lighten(35%)))[`,
+            `  #set par(first-line-indent: 0em, justify: ${style.roles.quote.align === 'justify' ? 'true' : 'false'})`,
+            `  #align(${quoteAlign})[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}")${formatTrackingArg(style.roles.quote.trackingEm)})[${letterBody}]]`,
+            blk.signature ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, fill: rgb("${style.roles.quote.color}"))[${escapeTypstText(blk.signature)}]]` : '',
+            blk.date ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${Math.max(7.5, +(style.roles.quote.fontSizePt - 0.5).toFixed(1))}pt, fill: luma(45%))[${escapeTypstText(blk.date)}]]` : '',
+            `]]`,
+          );
+        } else {
+          lines.push(
+            `#pad(left: 2em, right: 1em, top: 8pt, bottom: 8pt)[`,
+            `  #set par(first-line-indent: 0em, justify: ${style.roles.quote.align === 'justify' ? 'true' : 'false'})`,
+            `  #align(${quoteAlign})[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}")${formatTrackingArg(style.roles.quote.trackingEm)})[${letterBody}]]`,
+            blk.signature ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, fill: rgb("${style.roles.quote.color}"))[${escapeTypstText(blk.signature)}]]` : '',
+            blk.date ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${Math.max(7.5, +(style.roles.quote.fontSizePt - 0.5).toFixed(1))}pt, fill: luma(45%))[${escapeTypstText(blk.date)}]]` : '',
+            `]`,
+          );
+        }
       } else if (blk.type === 'poem') {
         const poemBody = blk.raw
           .split(/\r?\n/)

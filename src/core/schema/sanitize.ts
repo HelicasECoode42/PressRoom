@@ -206,7 +206,7 @@ export function sanitizeDecorLayers(input: unknown, limit = 60): DecorationLayer
 /* ---------------------------------- 样式 ---------------------------------- */
 
 const ALIGN_MODES = ['left', 'center', 'right', 'justify'] as const;
-const TEMPLATE_IDS = ['standard', 'route-modern', 'editorial-sans', 'dual-column'] as const;
+const TEMPLATE_IDS = ['standard', 'route-modern', 'editorial-sans', 'dual-column', 'ao3-classic'] as const;
 const PAPER_SIZES = ['a5', 'b6', 'a6', 'b5', 'fold', 'custom'] as const;
 const BINDINGS = ['perfect', 'smyth-sewn', 'saddle-stitch', 'exposed-spine'] as const;
 const HEADER_LINES = ['solid', 'dashed', 'double', 'none'] as const;
