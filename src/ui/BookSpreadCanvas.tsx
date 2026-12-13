@@ -817,21 +817,31 @@ export function BookSpreadCanvas({
 
     if (item.type === 'letter' || item.type === 'poem') {
       const padY = +(8 * 0.352778 * mm).toFixed(1);
-      const isAo3Quote = item.type === 'letter' && book.style.templateId === 'ao3-classic';
+      const isAo3Meta = item.type === 'letter' && item.title === 'AO3-META';
+      const isAo3Quote = item.type === 'letter' && !isAo3Meta && book.style.templateId === 'ao3-classic';
       return (
         <div
           key={item.blockId}
           data-bid={item.blockId}
           className={quoteFontClass}
           style={{
-            padding: item.type === 'poem' ? `${padY}px 1.5em` : isAo3Quote ? `${padY}px 0.8em ${padY}px 1.1em` : `${padY}px 1em ${padY}px 2em`,
+            padding: isAo3Meta
+              ? `${padY}px 1em`
+              : item.type === 'poem'
+                ? `${padY}px 1.5em`
+                : isAo3Quote
+                  ? `${padY}px 0.8em ${padY}px 1.1em`
+                  : `${padY}px 1em ${padY}px 2em`,
+            marginTop: isAo3Meta ? `${+(4 * 0.352778 * mm).toFixed(1)}px` : undefined,
+            marginBottom: isAo3Meta ? `${+(8 * 0.352778 * mm).toFixed(1)}px` : undefined,
             marginLeft: isAo3Quote ? '0.6em' : undefined,
+            border: isAo3Meta ? '0.75px solid #555555' : undefined,
             borderLeft: isAo3Quote ? `1.5px solid ${book.style.typography.accentColor}77` : undefined,
-            fontSize: `${quotePx}px`,
-            lineHeight: book.style.typography.leadingRatio,
+            fontSize: `${isAo3Meta ? +(quotePx * 0.92).toFixed(2) : quotePx}px`,
+            lineHeight: isAo3Meta ? 1.55 : book.style.typography.leadingRatio,
             color: r.quote.color,
             fontWeight: r.quote.fontWeight,
-            textAlign: item.type === 'poem' && r.quote.align === 'justify' ? 'left' : r.quote.align,
+            textAlign: isAo3Meta ? 'left' : item.type === 'poem' && r.quote.align === 'justify' ? 'left' : r.quote.align,
             letterSpacing: r.quote.trackingEm ? `${r.quote.trackingEm}em` : undefined,
             whiteSpace: 'pre-wrap',
           }}

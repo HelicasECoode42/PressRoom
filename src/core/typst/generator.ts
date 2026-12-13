@@ -500,7 +500,15 @@ export function generateTypstSource(
         );
       } else if (blk.type === 'letter') {
         const letterBody = renderInlineToTypst(blk.raw, { showFootnote: style.headerFooter.showFootnote }).replace(/\r?\n/g, ' \\\n  ');
-        if (style.templateId === 'ao3-classic') {
+        if (blk.title === 'AO3-META') {
+          const metaSizePt = Math.max(7.2, +(style.roles.quote.fontSizePt * 0.92).toFixed(1));
+          lines.push(
+            `#block(width: 100%, above: 4pt, below: 8pt, inset: (x: 10pt, y: 8pt), stroke: 0.6pt + luma(35%))[`,
+            `  #set par(first-line-indent: 0em, justify: false, leading: 0.55em)`,
+            `  #align(left)[#text(font: ${quoteFontTuple}, size: ${metaSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}"))[${letterBody}]]`,
+            `]`,
+          );
+        } else if (style.templateId === 'ao3-classic') {
           lines.push(
             `#pad(left: 0.6em, top: 8pt, bottom: 8pt)[#block(width: 100%, inset: (left: 1.1em, right: 0.8em, y: 2pt), stroke: (left: 1.4pt + rgb("${style.typography.accentColor}").lighten(35%)))[`,
             `  #set par(first-line-indent: 0em, justify: ${style.roles.quote.align === 'justify' ? 'true' : 'false'})`,

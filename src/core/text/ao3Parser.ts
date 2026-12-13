@@ -117,6 +117,13 @@ function extractBlocksFromFragment(fragment: string, seqRef: { n: number }): Con
       continue;
     }
     if (match[4] !== undefined) {
+      // AO3 作者常用 <p>&nbsp;</p> 或 <p>\u00a0</p> 作为场景分隔空行，必须保留为 scene-break
+      const rawInner = match[4].replace(/<[^>]+>/g, '');
+      const isNbspBreak = /^\s*(?:&nbsp;|&#160;|&#x0*a0;|\u00a0)+\s*$/i.test(rawInner);
+      if (isNbspBreak) {
+        blocks.push({ id: `ao3-${++seqRef.n}`, type: 'scene-break', raw: '' });
+        continue;
+      }
       const text = htmlInlineToMarkdown(match[4]);
       if (!text) continue;
       if (/^(-{3,}|\*{3,}|={3,}|·\s*·\s*·|~{3,})$/.test(text)) {
@@ -131,6 +138,47 @@ function extractBlocksFromFragment(fragment: string, seqRef: { n: number }): Con
   }
 
   return blocks;
+}
+
+function extractAo3MetadataLines(prefaceSlice: string): string[] {
+  const dlMatch = prefaceSlice.match(/<\s*dl\b[^>]*class=["'][^"']*tags[^"']*["'][^>]*>([\s\S]*?)<\s*\/\s*dl\s*>/i);
+  if (!dlMatch) return [];
+  const lines: string[] = [];
+  const pairRegex = /<\s*dt\b[^>]*>([\s\S]*?)<\s*\/\s*dt\s*>\s*<\s*dd\b[^>]*>([\s\S]*?)<\s*\/\s*dd\s*>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = pairRegex.exec(dlMatch[1])) !== null) {
+    const key = stripTagsPlain(m[1]).replace(/:$/, '').trim();
+    const val = stripTagsPlain(m[2]).replace(/\s+/g, ' ').trim();
+    if (key && val) lines.push(`${key}: ${val}`);
+  }
+  return lines;
+}
+
+function extractBlockquoteParagraphs(innerHtml: string): string {
+  const innerParas = Array.from(innerHtml.matchAll(/<\s*p\b[^>]*>([\s\S]*?)<\s*\/\s*p\s*>/gi))
+    .map((m) => htmlInlineToMarkdown(m[1]))
+    .filter(Boolean);
+  return innerParas.length > 0 ? innerParas.join('\n') : htmlInlineToMarkdown(innerHtml);
+}
+
+function extractAo3PrefaceSection(prefaceSlice: string, label: 'Summary' | 'Notes'): string {
+  // 1. AO3 官方下载 HTML 格式：<p>Summary</p>\s*<blockquote class="userstuff">...</blockquote>
+  const downloadRe = new RegExp(
+    `<\\s*p\\b[^>]*>\\s*${label}\\s*<\\s*/\\s*p\\s*>\\s*<\\s*blockquote\\b[^>]*>([\\s\\S]*?)<\\s*/\\s*blockquote\\s*>`,
+    'i',
+  );
+  const dlHit = prefaceSlice.match(downloadRe);
+  if (dlHit) return extractBlockquoteParagraphs(dlHit[1]);
+
+  // 2. 网页保存格式：<div class="summary ...">...<blockquote>...</blockquote>
+  const webRe = new RegExp(
+    `class=["'][^"']*${label.toLowerCase()}[^"']*["'][^>]*>[\\s\\S]*?<\\s*blockquote\\b[^>]*>([\\s\\S]*?)<\\s*/\\s*blockquote\\s*>`,
+    'i',
+  );
+  const webHit = prefaceSlice.match(webRe);
+  if (webHit) return extractBlockquoteParagraphs(webHit[1]);
+
+  return '';
 }
 
 function isAo3DownloadHtml(html: string): boolean {
@@ -174,18 +222,30 @@ export function parseHtmlToChapters(rawHtml: string, fallbackTitle: string): Par
     const afterwordSlice = afterwordStart >= 0 ? cleaned.slice(afterwordStart) : '';
 
     const prefaceBlocks: ContentBlock[] = [];
-    const summaryMatch = prefaceSlice.match(
-      /class=["'][^"']*summary[^"']*["'][^>]*>[\s\S]*?<\s*blockquote\b[^>]*>([\s\S]*?)<\s*\/\s*blockquote\s*>/i,
-    );
-    if (summaryMatch) {
-      const summaryText = htmlInlineToMarkdown(summaryMatch[1]);
-      if (summaryText) {
-        prefaceBlocks.push({
-          id: `ao3-${++seqRef.n}`,
-          type: 'letter',
-          raw: `Summary\n${summaryText}`,
-        });
-      }
+    const tagLines = extractAo3MetadataLines(prefaceSlice);
+    if (tagLines.length > 0) {
+      prefaceBlocks.push({
+        id: `ao3-${++seqRef.n}`,
+        type: 'letter',
+        title: 'AO3-META',
+        raw: tagLines.join('\n'),
+      });
+    }
+    const summaryText = extractAo3PrefaceSection(prefaceSlice, 'Summary');
+    if (summaryText) {
+      prefaceBlocks.push({
+        id: `ao3-${++seqRef.n}`,
+        type: 'letter',
+        raw: `Summary\n${summaryText}`,
+      });
+    }
+    const notesText = extractAo3PrefaceSection(prefaceSlice, 'Notes');
+    if (notesText) {
+      prefaceBlocks.push({
+        id: `ao3-${++seqRef.n}`,
+        type: 'letter',
+        raw: `Notes\n${notesText}`,
+      });
     }
 
     // 2. 按 <h2 class="heading"> 切分多章节（单章作品也会命中或回退为整块）
@@ -201,8 +261,8 @@ export function parseHtmlToChapters(rawHtml: string, fallbackTitle: string): Par
         const endIdx = next?.index ?? chaptersSlice.length;
         const slice = chaptersSlice.slice(startIdx, endIdx);
 
-        // 跳过 AO3 隐藏的 "Chapter Text" 辅助标题
-        const bodySlice = slice.replace(/<\s*h3\b[^>]*class=["'][^"']*landmark[^"']*["'][^>]*>[\s\S]*?<\s*\/\s*h3\s*>/gi, '');
+        // 跳过 AO3 隐藏的 "Chapter Text" / "toc-heading" 辅助标题
+        const bodySlice = slice.replace(/<\s*h[23]\b[^>]*class=["'][^"']*(?:landmark|toc-heading)[^"']*["'][^>]*>[\s\S]*?<\s*\/\s*h[23]\s*>/gi, '');
         const blocks = extractBlocksFromFragment(bodySlice, seqRef);
         if (i === 0 && prefaceBlocks.length > 0) {
           blocks.unshift(...prefaceBlocks);
@@ -212,9 +272,9 @@ export function parseHtmlToChapters(rawHtml: string, fallbackTitle: string): Par
         }
       }
     } else {
-      // 单章 AO3 HTML（无 h2.heading）
+      // 单章 AO3 HTML（无 h2.heading，可能有 h2.toc-heading）
       const bodySlice = chaptersSlice.replace(
-        /<\s*h3\b[^>]*class=["'][^"']*landmark[^"']*["'][^>]*>[\s\S]*?<\s*\/\s*h3\s*>/gi,
+        /<\s*h[23]\b[^>]*class=["'][^"']*(?:landmark|toc-heading)[^"']*["'][^>]*>[\s\S]*?<\s*\/\s*h[23]\s*>/gi,
         '',
       );
       const blocks = [...prefaceBlocks, ...extractBlocksFromFragment(bodySlice, seqRef)];
@@ -231,7 +291,7 @@ export function parseHtmlToChapters(rawHtml: string, fallbackTitle: string): Par
     if (afterwordSlice && chapters.length > 0) {
       const endNoteMatch = afterwordSlice.match(/<\s*blockquote\b[^>]*>([\s\S]*?)<\s*\/\s*blockquote\s*>/i);
       if (endNoteMatch) {
-        const noteText = htmlInlineToMarkdown(endNoteMatch[1]);
+        const noteText = extractBlockquoteParagraphs(endNoteMatch[1]);
         if (noteText) {
           chapters[chapters.length - 1].blocks.push({
             id: `ao3-${++seqRef.n}`,

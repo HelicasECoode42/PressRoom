@@ -69,6 +69,47 @@ describe('AO3 HTML parser', () => {
     expect(ch2.blocks[1]).toMatchObject({ type: 'letter', raw: 'Notes\nThank you for reading!' });
   });
 
+  it('parses real AO3 downloaded HTML (<dl class="tags">, <p>Summary</p>, <p>Notes</p>, <p>nbsp</p> scene breaks)', () => {
+    const realDownload = `<!DOCTYPE html><html><body>
+      <div id="preface">
+        <h2 class="toc-heading">Preface</h2>
+        <div class="meta">
+          <dl class="tags">
+            <dt>Rating:</dt><dd><a href="#">Teen And Up Audiences</a></dd>
+            <dt>Relationship:</dt><dd><a href="#">Hamasaki Mahoro/Kotohira Nagi</a></dd>
+            <dt>Stats:</dt><dd>Published: 2026-12-06 Words: 15,610 Chapters: 1/1</dd>
+          </dl>
+          <h1>（凪茉凪） 后会有期</h1>
+          <div class="byline">by <a href="#">mint_Meiko</a></div>
+          <p>Summary</p>
+          <blockquote class="userstuff"><p>二十五岁生日的前一天。<br>再做几天恋人吧。</p></blockquote>
+          <p>Notes</p>
+          <blockquote class="userstuff"><p>设定滨崎茉幌26岁。</p><p>旅行公路文。</p></blockquote>
+        </div>
+      </div>
+      <div id="chapters" class="userstuff">
+        <h2 class="toc-heading">（凪茉凪） 后会有期</h2>
+        <div class="userstuff">
+          <p>傻不傻啊。</p><p>\u00a0</p><p>两天前，东京街头。</p>
+        </div>
+      </div>
+    </body></html>`;
+
+    const doc = parseHtmlToChapters(realDownload, 'fallback');
+    expect(doc.workTitle).toBe('（凪茉凪） 后会有期');
+    expect(doc.workAuthor).toBe('mint_Meiko');
+    expect(doc.chapters).toHaveLength(1);
+    const blocks = doc.chapters[0].blocks;
+    expect(blocks[0]).toMatchObject({ type: 'letter', title: 'AO3-META' });
+    expect(blocks[0].raw).toContain('Rating: Teen And Up Audiences');
+    expect(blocks[0].raw).toContain('Relationship: Hamasaki Mahoro/Kotohira Nagi');
+    expect(blocks[1]).toMatchObject({ type: 'letter', raw: 'Summary\n二十五岁生日的前一天。\n再做几天恋人吧。' });
+    expect(blocks[2]).toMatchObject({ type: 'letter', raw: 'Notes\n设定滨崎茉幌26岁。\n旅行公路文。' });
+    expect(blocks[3]).toMatchObject({ type: 'paragraph', raw: '傻不傻啊。' });
+    expect(blocks[4]).toMatchObject({ type: 'scene-break' });
+    expect(blocks[5]).toMatchObject({ type: 'paragraph', raw: '两天前，东京街头。' });
+  });
+
   it('strips script/style tags safely and handles single-chapter generic HTML', () => {
     const html = `<html><body><script>alert(1)</script><h1>孤灯</h1><p>第一段正文。</p><p>---</p><p>第二段正文。</p></body></html>`;
     const doc = parseHtmlToChapters(html, 'fallback');
