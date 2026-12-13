@@ -281,7 +281,7 @@ export function createBuiltinTemplates(): TemplateRecord[] {
     },
     {
       id: 'builtin-route-modern',
-      name: '现代路线志',
+      name: '现代',
       source: 'builtin',
       favorite: true,
       tags: ['A5', '现代文学', '红圈转场'],

@@ -110,7 +110,7 @@ const TAB_LIST = [
 
 const QUICK_TEMPLATES = {
   standard: { name: '素净小说', create: createStandardStyle },
-  'route-modern': { name: '现代路线志', create: createRouteModernStyle },
+  'route-modern': { name: '现代', create: createRouteModernStyle },
   'editorial-sans': { name: '极简杂志', create: createEditorialSansStyle },
   'dual-column': { name: '双栏轻刊', create: createDualColumnStyle },
 } satisfies Record<TemplateId, { name: string; create: typeof createStandardStyle }>;
@@ -1598,6 +1598,7 @@ export default function App() {
                           store.updateStyle((s) => {
                             s.typography.accentColor = c;
                             s.roles.sectionNum.color = c;
+                            s.roles.chapterNum.color = c;
                           });
                         }}
                         className={`w-4 h-4 rounded-full ring-offset-2 ${

@@ -1277,16 +1277,21 @@ export function BookSpreadCanvas({
         </button>
       </div>
 
-      {/* 轻量翻页进度条与实时规格（去除密集圆点，降低视觉负担） */}
+      {/* 可拖动快速跳转进度条与实时规格（一拖直达任意页，首尾查阅更顺手） */}
       <div className="flex flex-wrap items-center justify-center gap-2.5 text-[11px] text-stone-500">
         <div className="flex items-center gap-2">
-          <div className="w-24 h-1 rounded-full bg-stone-200/90 overflow-hidden" aria-hidden="true">
-            <div
-              className="h-full bg-stone-700 rounded-full transition-all duration-200"
-              style={{ width: `${totalSpreads > 1 ? ((safeSpread + 1) / totalSpreads) * 100 : 100}%` }}
-            />
-          </div>
-          <span className="font-mono text-stone-600">
+          <input
+            type="range"
+            aria-label="拖动快速翻页"
+            min={0}
+            max={Math.max(0, totalSpreads - 1)}
+            step={1}
+            value={safeSpread}
+            disabled={totalSpreads <= 1}
+            onChange={(e) => onSpreadChange(Number(e.target.value), 'pointer')}
+            className="w-28 sm:w-36 studio-range cursor-pointer disabled:opacity-40"
+          />
+          <span className="font-mono text-stone-600 tabular-nums">
             {safeSpread + 1} / {Math.max(1, totalSpreads)}
           </span>
         </div>
