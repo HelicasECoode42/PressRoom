@@ -889,7 +889,9 @@ export function BookSpreadCanvas({
               border: '0.75px solid #cccccc',
               fontSize: `${metaPx}px`,
               lineHeight: 1.5,
-              color: '#2a2a2a',
+              color: r.quote.color,
+              fontWeight: r.quote.fontWeight,
+              letterSpacing: r.quote.trackingEm ? `${r.quote.trackingEm}em` : undefined,
               display: 'grid',
               gridTemplateColumns: 'minmax(72px, 26%) minmax(0, 1fr)',
               gap: `${+(4 * 0.352778 * mm).toFixed(1)}px ${+(10 * 0.352778 * mm).toFixed(1)}px`,
@@ -935,18 +937,20 @@ export function BookSpreadCanvas({
             className={`group relative ${quoteFontClass}`}
             style={{
               marginTop: `${+(6 * 0.352778 * mm).toFixed(1)}px`,
-              marginBottom: `${+(8 * 0.352778 * mm).toFixed(1)}px`,
+              marginBottom: `${+(12 * 0.352778 * mm).toFixed(1)}px`,
               color: r.quote.color,
+              fontWeight: r.quote.fontWeight,
               fontSize: `${quotePx}px`,
+              letterSpacing: r.quote.trackingEm ? `${r.quote.trackingEm}em` : undefined,
               lineHeight: 1.6,
             }}
           >
             {deleteBtn}
             <div
-              className="font-en-serif"
+              className={quoteFontClass}
               style={{
                 fontSize: `${+(quotePx * 1.04).toFixed(2)}px`,
-                color: '#2a2a2a',
+                color: r.quote.color,
                 paddingBottom: '2px',
                 marginBottom: '5px',
                 borderBottom: '0.75px solid #cccccc',

@@ -91,7 +91,7 @@ const ROLE_LABELS: Record<TextRoleId, string> = {
   sectionTitle: '小节标题',
   body: '正文',
   bodyStrong: '加粗词',
-  quote: '引文/书信',
+  quote: '引文 / AO3档案',
   footnote: '页底脚注',
   header: '页眉',
   pageNum: '页码',
@@ -2066,6 +2066,11 @@ export default function App() {
                     <span className="text-stone-500">「{ROLE_LABELS[activeRole]}」独立字号</span>
                     <span className="font-mono">{activeRoleToken.fontSizePt.toFixed(2)} pt</span>
                   </div>
+                  {activeRole === 'quote' && (
+                    <div className="text-[10px] text-stone-400 mb-1.5">
+                      同步控制书信、引文及 AO3 标签档案框 / Summary / Notes 的字体、字号与颜色
+                    </div>
+                  )}
                   <input
                     type="range"
                     min={6.5}

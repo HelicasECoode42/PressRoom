@@ -490,7 +490,7 @@ export function generateTypstSource(
         return [
           `#block(width: 100%, above: 2pt, below: 10pt, inset: (x: 10pt, y: 8pt), stroke: 0.6pt + luma(78%))[`,
           `  #set par(first-line-indent: 0em, justify: false, leading: 0.5em)`,
-          `  #set text(font: ${quoteFontTuple}, size: ${metaSizePt}pt, fill: rgb("#2a2a2a"))`,
+          `  #set text(font: ${quoteFontTuple}, size: ${metaSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}")${formatTrackingArg(style.roles.quote.trackingEm)})`,
           `  #grid(columns: (26%, 1fr), column-gutter: 10pt, row-gutter: 4pt, align: (left + top, left + top),`,
           ...rows,
           `  )`,
@@ -499,9 +499,9 @@ export function generateTypstSource(
       }
       if (blk.title === 'Summary' || blk.title === 'Notes') {
         return [
-          `#block(width: 100%, above: 6pt, below: 8pt)[`,
+          `#block(width: 100%, above: 6pt, below: 12pt)[`,
           `  #set par(first-line-indent: 0em, justify: false)`,
-          `  #text(font: ${quoteFontTuple}, size: ${+(style.roles.quote.fontSizePt * 1.04).toFixed(1)}pt, fill: rgb("#2a2a2a"))[${escapeTypstText(blk.title)}:]`,
+          `  #text(font: ${quoteFontTuple}, size: ${+(style.roles.quote.fontSizePt * 1.04).toFixed(1)}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}")${formatTrackingArg(style.roles.quote.trackingEm)})[${escapeTypstText(blk.title)}:]`,
           `  #v(2pt)`,
           `  #line(length: 100%, stroke: 0.55pt + luma(78%))`,
           `  #v(4pt)`,
