@@ -113,6 +113,8 @@ export interface BookStyle {
     foldKind?: FoldKind;
     /** N 折页展开总宽与高（默认 A4 横向 297×210mm） */
     foldSheetMm?: { width: number; height: number };
+    /** 折页第 1 折留作封面（正文自动从第 2 折起排，不占用封面折面） */
+    foldReserveCoverSide?: boolean;
     /** 内页栏数（1 = 单栏，2 = 双栏轻刊） */
     columns?: 1 | 2;
     binding: BindingType;
@@ -178,6 +180,10 @@ export interface CoverMockupConfig {
   fullSpreadAssetId?: string;
   bgColor: string;
   spineColor: string;
+  showSpineText?: boolean;
+  spineText?: string;
+  spineTextColor?: string;
+  spineTextSize?: number;
   zoom: number;
   offsetX: number;
   offsetY: number;

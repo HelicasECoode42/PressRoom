@@ -271,6 +271,7 @@ export function sanitizeStyle(raw: unknown, fallback: BookStyle = createStandard
   }
   merged.paper.foldPanels = Math.round(clampNumber(merged.paper.foldPanels, 3, 2, 6));
   merged.paper.foldKind = merged.paper.foldKind === 'tri-roll' ? 'tri-roll' : 'accordion';
+  merged.paper.foldReserveCoverSide = merged.paper.foldReserveCoverSide === true;
   merged.paper.trailingBlankPages = Math.round(clampNumber(merged.paper.trailingBlankPages, 0, 0, 8));
 
   merged.margins.topMm = clampNumber(merged.margins.topMm, 20, 0, 120);
@@ -362,6 +363,10 @@ function sanitizeCoverConfig(raw: unknown): CoverMockupConfig | undefined {
     fullSpreadAssetId: optId(raw.fullSpreadAssetId),
     bgColor: safeColor(raw.bgColor, '#f4f1ea'),
     spineColor: safeColor(raw.spineColor, '#292524'),
+    showSpineText: raw.showSpineText !== false,
+    spineText: typeof raw.spineText === 'string' ? safeText(raw.spineText, '', 80) : undefined,
+    spineTextColor: safeColor(raw.spineTextColor, '#ffffff'),
+    spineTextSize: clampNumber(raw.spineTextSize, 10, 6, 18),
     zoom: clampNumber(raw.zoom, 1, 0.5, 2.5),
     offsetX: clampNumber(raw.offsetX, 0, -50, 50),
     offsetY: clampNumber(raw.offsetY, 0, -50, 50),

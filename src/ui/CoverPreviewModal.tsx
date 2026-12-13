@@ -19,6 +19,9 @@ const DEFAULT_COVER: CoverMockupConfig = {
   mode: 'split',
   bgColor: '#f4f1ea',
   spineColor: '#292524',
+  showSpineText: true,
+  spineTextColor: '#ffffff',
+  spineTextSize: 10,
   zoom: 1,
   offsetX: 0,
   offsetY: 0,
@@ -72,6 +75,10 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
   const ownedUrlsRef = useRef<string[]>([]);
 
   const cover: CoverMockupConfig = { ...DEFAULT_COVER, ...book.cover };
+  const spineTextValue = cover.spineText !== undefined ? cover.spineText : book.meta.title;
+  const showSpineText = cover.showSpineText !== false && spineTextValue.trim().length > 0;
+  const spineTextColor = cover.spineTextColor ?? '#ffffff';
+  const spineTextSize = cover.spineTextSize ?? 10;
   const trimW = spec.trimWidthMm;
   const trimH = spec.trimHeightMm;
   const bleed = 3; // 封面印厂固定 3mm 出血
@@ -228,6 +235,27 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
         if (backUrl) drawCoverFit(ctx, await loadImg(backUrl), xBack, y0, wFront, hBook, cover.zoom, cover.offsetX, cover.offsetY);
       }
 
+      // 在导出 PNG 的书脊上同步绘制竖排书脊文字
+      if (showSpineText) {
+        const chars = Array.from(spineTextValue.trim());
+        const fontPx = Math.max(11, Math.round(spineTextSize * 2.1));
+        const step = Math.round(fontPx * 1.28);
+        const totalH = chars.length * step;
+        const startY = y0 + Math.max(24, (hBook - totalH) / 2) + fontPx * 0.8;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(xSpine, y0 + 12, wSpine, hBook - 24);
+        ctx.clip();
+        ctx.fillStyle = spineTextColor;
+        ctx.font = `500 ${fontPx}px "Source Han Serif SC", "Songti SC", serif`;
+        ctx.textAlign = 'center';
+        chars.forEach((ch, idx) => {
+          ctx.fillText(ch, xSpine + wSpine / 2, startY + idx * step);
+        });
+        ctx.restore();
+        ctx.textAlign = 'left';
+      }
+
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
       if (blob) {
         triggerBlobDownload(blob, `${sanitizeFilename(book.meta.title, 'book')}-triview.png`);
@@ -349,6 +377,57 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
               </label>
             </div>
 
+            {/* 书脊文字自定义 */}
+            <div className="rounded-lg border border-stone-200 bg-white p-2.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-stone-800">书脊文字</span>
+                <label className="flex items-center gap-1 cursor-pointer text-[11px] text-stone-600">
+                  <input
+                    type="checkbox"
+                    checked={cover.showSpineText !== false}
+                    onChange={(e) => onUpdateCover({ showSpineText: e.target.checked })}
+                    className="accent-stone-900"
+                  />
+                  显示
+                </label>
+              </div>
+              {cover.showSpineText !== false && (
+                <>
+                  <input
+                    type="text"
+                    value={spineTextValue}
+                    placeholder="书名 · 作者"
+                    onChange={(e) => onUpdateCover({ spineText: e.target.value })}
+                    className="w-full px-2 py-1 rounded border border-stone-200 bg-stone-50 text-[11px]"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-1.5 text-[11px] text-stone-500 flex-1">
+                      <span>字号</span>
+                      <input
+                        type="range"
+                        min={6}
+                        max={16}
+                        step={1}
+                        value={spineTextSize}
+                        onChange={(e) => onUpdateCover({ spineTextSize: Number(e.target.value) })}
+                        className="flex-1 studio-range"
+                      />
+                      <span className="font-mono w-5 text-right">{spineTextSize}</span>
+                    </label>
+                    <label className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50 cursor-pointer shrink-0">
+                      <input
+                        type="color"
+                        value={spineTextColor}
+                        onChange={(e) => onUpdateCover({ spineTextColor: e.target.value })}
+                        className="w-4 h-4 border-0 bg-transparent cursor-pointer"
+                      />
+                      <span className="text-[10px] text-stone-500">字色</span>
+                    </label>
+                  </div>
+                </>
+              )}
+            </div>
+
             <div className="space-y-2 pt-2 border-t border-stone-200">
               <div>
                 <div className="flex justify-between text-[11px] text-stone-500 mb-0.5">
@@ -465,12 +544,17 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                         />
                       ) : spineUrl ? (
                         <img src={spineUrl} alt="书脊背景" className="w-full h-full object-cover" />
-                      ) : (
+                      ) : null}
+                      {showSpineText && (
                         <span
-                          className="text-[9px] text-white/85 font-serif-sc tracking-widest truncate px-0.5"
-                          style={{ writingMode: 'vertical-rl' }}
+                          className="relative z-10 font-serif-sc tracking-widest truncate px-0.5 select-none"
+                          style={{
+                            writingMode: 'vertical-rl',
+                            color: spineTextColor,
+                            fontSize: `${spineTextSize}px`,
+                          }}
                         >
-                          {book.meta.title}
+                          {spineTextValue}
                         </span>
                       )}
                     </div>
@@ -563,9 +647,17 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                           />
                         ) : spineUrl ? (
                           <img src={spineUrl} alt="" className="w-full h-full object-cover" />
-                        ) : (
-                          <span className="text-[8px] text-white/80 font-serif-sc truncate" style={{ writingMode: 'vertical-rl' }}>
-                            {book.meta.title}
+                        ) : null}
+                        {showSpineText && (
+                          <span
+                            className="relative z-10 font-serif-sc truncate select-none"
+                            style={{
+                              writingMode: 'vertical-rl',
+                              color: spineTextColor,
+                              fontSize: `${Math.max(7, Math.round(spineTextSize * 0.85))}px`,
+                            }}
+                          >
+                            {spineTextValue}
                           </span>
                         )}
                       </div>
@@ -615,8 +707,20 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                       <div className="relative overflow-hidden" style={{ width: `${backEndPct}%` }}>
                         {backUrl && <img src={backUrl} alt="封底" className="w-full h-full object-cover" style={{ transform: imgTransform }} />}
                       </div>
-                      <div className="relative overflow-hidden" style={{ width: `${spineEndPct - backEndPct}%`, background: cover.spineColor }}>
-                        {spineUrl && <img src={spineUrl} alt="书脊" className="w-full h-full object-cover" />}
+                      <div className="relative overflow-hidden flex items-center justify-center" style={{ width: `${spineEndPct - backEndPct}%`, background: cover.spineColor }}>
+                        {spineUrl && <img src={spineUrl} alt="书脊" className="absolute inset-0 w-full h-full object-cover" />}
+                        {showSpineText && (
+                          <span
+                            className="relative z-10 font-serif-sc tracking-widest truncate select-none"
+                            style={{
+                              writingMode: 'vertical-rl',
+                              color: spineTextColor,
+                              fontSize: `${spineTextSize}px`,
+                            }}
+                          >
+                            {spineTextValue}
+                          </span>
+                        )}
                       </div>
                       <div className="relative overflow-hidden flex-1">
                         {frontUrl && <img src={frontUrl} alt="封面" className="w-full h-full object-cover" style={{ transform: imgTransform }} />}
