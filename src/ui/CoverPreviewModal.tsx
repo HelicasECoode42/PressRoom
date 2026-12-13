@@ -181,9 +181,9 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
       );
 
       const y0 = pad + headerH;
-      const xFront = pad;
-      const xSpine = xFront + wFront + gap;
-      const xBack = xSpine + wSpine + gap;
+      const xBack = pad;
+      const xSpine = xBack + wFront + gap;
+      const xFront = xSpine + wSpine + gap;
 
       const drawPanelBox = (x: number, w: number, bg: string, label: string) => {
         ctx.save();
@@ -202,9 +202,9 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
         ctx.textAlign = 'left';
       };
 
-      drawPanelBox(xFront, wFront, cover.bgColor, `正面 · 封面 (${trimW}mm)`);
-      drawPanelBox(xSpine, wSpine, cover.spineColor, `侧面 (${spec.estimatedSpineMm > 0 ? `${spec.estimatedSpineMm}mm` : '无脊'})`);
       drawPanelBox(xBack, wFront, cover.bgColor, `背面 · 封底 (${trimW}mm)`);
+      drawPanelBox(xSpine, wSpine, cover.spineColor, `书脊 (${spec.estimatedSpineMm > 0 ? `${spec.estimatedSpineMm}mm` : '无脊'})`);
+      drawPanelBox(xFront, wFront, cover.bgColor, `正面 · 封面 (${trimW}mm)`);
 
       if (cover.mode === 'full-spread' && fullUrl) {
         const img = await loadImg(fullUrl);
@@ -415,9 +415,9 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
 
             {tab === 'triview' ? (
               <div className="space-y-6 my-auto">
-                {/* 三视图：正面 + 侧面书脊 + 背面 */}
+                {/* 三视图：按真实展开顺序 背面（封底/尾巴）→ 书脊 → 正面（封面） */}
                 <div className="flex flex-wrap items-end justify-center gap-6">
-                  {/* 正面 */}
+                  {/* 背面（尾巴/封底） */}
                   <div className="flex flex-col items-center gap-2">
                     <div
                       className="relative overflow-hidden shadow-lg border border-black/10 rounded-[2px]"
@@ -426,23 +426,20 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                       {cover.mode === 'full-spread' && fullUrl ? (
                         <img
                           src={fullUrl}
-                          alt="正面封面"
-                          className="absolute inset-y-0 right-0 max-w-none h-full object-cover"
+                          alt="背面封底"
+                          className="absolute inset-y-0 left-0 max-w-none h-full object-cover"
                           style={{ width: `${(spreadTrimW / trimW) * 100}%`, transform: imgTransform }}
                         />
-                      ) : frontUrl ? (
-                        <img src={frontUrl} alt="正面封面" className="w-full h-full object-cover" style={{ transform: imgTransform }} />
+                      ) : backUrl ? (
+                        <img src={backUrl} alt="背面封底" className="w-full h-full object-cover" style={{ transform: imgTransform }} />
                       ) : (
-                        <div className="h-full p-4 flex flex-col justify-between text-stone-700 font-serif-sc">
-                          <div className="text-[10px] tracking-widest opacity-60">FRONT COVER</div>
-                          <div>
-                            <div className="text-sm font-semibold leading-snug">{book.meta.title}</div>
-                            <div className="text-[10px] opacity-70 mt-1">{book.meta.author}</div>
-                          </div>
+                        <div className="h-full p-4 flex flex-col justify-between text-stone-500 font-serif-sc">
+                          <div className="text-[10px] tracking-widest opacity-60">BACK COVER</div>
+                          <div className="text-[10px] opacity-60">{spec.bindingLabel} · {spec.totalPages}P</div>
                         </div>
                       )}
                     </div>
-                    <span className="text-[11px] text-stone-600 font-mono">正面 · {trimW}×{trimH}mm</span>
+                    <span className="text-[11px] text-stone-600 font-mono">背面（封底）· {trimW}×{trimH}mm</span>
                   </div>
 
                   {/* 侧面（书脊） */}
@@ -482,7 +479,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                     </span>
                   </div>
 
-                  {/* 背面 */}
+                  {/* 正面（封面） */}
                   <div className="flex flex-col items-center gap-2">
                     <div
                       className="relative overflow-hidden shadow-lg border border-black/10 rounded-[2px]"
@@ -491,52 +488,97 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                       {cover.mode === 'full-spread' && fullUrl ? (
                         <img
                           src={fullUrl}
-                          alt="背面封底"
-                          className="absolute inset-y-0 left-0 max-w-none h-full object-cover"
+                          alt="正面封面"
+                          className="absolute inset-y-0 right-0 max-w-none h-full object-cover"
                           style={{ width: `${(spreadTrimW / trimW) * 100}%`, transform: imgTransform }}
                         />
-                      ) : backUrl ? (
-                        <img src={backUrl} alt="背面封底" className="w-full h-full object-cover" style={{ transform: imgTransform }} />
+                      ) : frontUrl ? (
+                        <img src={frontUrl} alt="正面封面" className="w-full h-full object-cover" style={{ transform: imgTransform }} />
                       ) : (
-                        <div className="h-full p-4 flex flex-col justify-between text-stone-500 font-serif-sc">
-                          <div className="text-[10px] tracking-widest opacity-60">BACK COVER</div>
-                          <div className="text-[10px] opacity-60">{spec.bindingLabel} · {spec.totalPages}P</div>
+                        <div className="h-full p-4 flex flex-col justify-between text-stone-700 font-serif-sc">
+                          <div className="text-[10px] tracking-widest opacity-60">FRONT COVER</div>
+                          <div>
+                            <div className="text-sm font-semibold leading-snug">{book.meta.title}</div>
+                            <div className="text-[10px] opacity-70 mt-1">{book.meta.author}</div>
+                          </div>
                         </div>
                       )}
                     </div>
-                    <span className="text-[11px] text-stone-600 font-mono">背面 · {trimW}×{trimH}mm</span>
+                    <span className="text-[11px] text-stone-600 font-mono">正面（封面）· {trimW}×{trimH}mm</span>
                   </div>
                 </div>
 
-                {/* 立体成书效果图 */}
+                {/* 立体成书质感参考：封底（尾巴）→ 书脊 → 封面（正面）微张立体视图 */}
                 <div className="pt-4 border-t border-stone-200/80 flex flex-col items-center gap-2">
-                  <div className="text-[11px] text-stone-500">立体成书质感参考（封面 + 书脊 + 内页厚度）</div>
-                  <div style={{ perspective: '900px' }} className="py-2">
-                    <div
-                      className="relative flex items-stretch"
-                      style={{
-                        transform: 'rotateY(-24deg) rotateX(6deg)',
-                        transformStyle: 'preserve-3d',
-                      }}
-                    >
-                      {/* 左侧书脊 */}
+                  <div className="text-[11px] text-stone-500">立体成书质感参考（封底 · 书脊 · 封面）</div>
+                  <div style={{ perspective: '950px' }} className="py-2">
+                    <div className="relative flex items-stretch justify-center" style={{ transformStyle: 'preserve-3d' }}>
+                      {/* 左：封底（尾巴，微向后折） */}
                       <div
-                        className="relative overflow-hidden border border-black/20"
+                        className="relative overflow-hidden shadow-xl border border-black/15 rounded-l-[2px]"
                         style={{
-                          width: Math.max(14, Math.round((spineMm / trimW) * 150)),
-                          height: Math.round((trimH / trimW) * 150),
-                          background: cover.spineColor,
-                          transform: 'skewY(-12deg)',
+                          width: 132,
+                          height: Math.round((trimH / trimW) * 145),
+                          background: cover.bgColor,
+                          transform: 'rotateY(24deg)',
                           transformOrigin: 'right center',
-                          filter: 'brightness(0.88)',
+                          filter: 'brightness(0.94)',
                         }}
                       >
-                        {spineUrl && <img src={spineUrl} alt="" className="w-full h-full object-cover" />}
+                        {cover.mode === 'full-spread' && fullUrl ? (
+                          <img
+                            src={fullUrl}
+                            alt=""
+                            className="absolute inset-y-0 left-0 max-w-none h-full object-cover"
+                            style={{ width: `${(spreadTrimW / trimW) * 100}%`, transform: imgTransform }}
+                          />
+                        ) : backUrl ? (
+                          <img src={backUrl} alt="" className="w-full h-full object-cover" style={{ transform: imgTransform }} />
+                        ) : (
+                          <div className="h-full p-3 flex flex-col justify-end font-serif-sc text-stone-500">
+                            <div className="text-[10px]">{spec.bindingLabel} · {spec.totalPages}P</div>
+                          </div>
+                        )}
+                        <div className="absolute inset-y-0 right-0 w-3 bg-gradient-to-l from-black/15 to-transparent pointer-events-none" />
                       </div>
-                      {/* 主封面 */}
+                      {/* 中：书脊 */}
                       <div
-                        className="relative overflow-hidden shadow-2xl border border-black/15 rounded-r-[3px]"
-                        style={{ width: 150, height: Math.round((trimH / trimW) * 150), background: cover.bgColor }}
+                        className="relative overflow-hidden border-y border-black/20 shadow-md flex items-center justify-center"
+                        style={{
+                          width: Math.max(16, Math.round((spineMm / trimW) * 150)),
+                          height: Math.round((trimH / trimW) * 145),
+                          background: cover.spineColor,
+                        }}
+                      >
+                        {cover.mode === 'full-spread' && fullUrl ? (
+                          <img
+                            src={fullUrl}
+                            alt=""
+                            className="absolute inset-y-0 max-w-none h-full object-cover"
+                            style={{
+                              width: `${(spreadTrimW / spineMm) * 100}%`,
+                              left: `${-(trimW / spineMm) * 100}%`,
+                              transform: imgTransform,
+                            }}
+                          />
+                        ) : spineUrl ? (
+                          <img src={spineUrl} alt="" className="w-full h-full object-cover" />
+                        ) : (
+                          <span className="text-[8px] text-white/80 font-serif-sc truncate" style={{ writingMode: 'vertical-rl' }}>
+                            {book.meta.title}
+                          </span>
+                        )}
+                      </div>
+                      {/* 右：正面封面（微向后折，突出立体感） */}
+                      <div
+                        className="relative overflow-hidden shadow-2xl border border-black/15 rounded-r-[2px]"
+                        style={{
+                          width: 145,
+                          height: Math.round((trimH / trimW) * 145),
+                          background: cover.bgColor,
+                          transform: 'rotateY(-22deg)',
+                          transformOrigin: 'left center',
+                        }}
                       >
                         {cover.mode === 'full-spread' && fullUrl ? (
                           <img
@@ -555,16 +597,6 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                         )}
                         <div className="absolute inset-y-0 left-0 w-3 bg-gradient-to-r from-black/15 to-transparent pointer-events-none" />
                       </div>
-                      {/* 右侧书口纸页厚度 */}
-                      <div
-                        className="border-y border-r border-stone-300"
-                        style={{
-                          width: Math.max(6, Math.min(22, Math.round(spineMm * 0.9))),
-                          background: 'repeating-linear-gradient(90deg, #faf8f3 0px, #faf8f3 1.5px, #e7e2d7 2px)',
-                          transform: 'skewY(10deg)',
-                          transformOrigin: 'left center',
-                        }}
-                      />
                     </div>
                   </div>
                 </div>

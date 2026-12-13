@@ -1521,6 +1521,11 @@ export default function App() {
                       s.paper.paperWeightGsm = paperWeightGsm;
                     })
                   }
+                  onChangeTrailingBlanks={(count) =>
+                    store.updateStyle((s) => {
+                      s.paper.trailingBlankPages = count;
+                    })
+                  }
                   onOpenCoverPreview={() => setCoverOpen(true)}
                 />
 

@@ -535,5 +535,11 @@ export function generateTypstSource(
     }
   }
 
+  // 末尾补白页（用于骑马钉凑 4 的倍数或胶装凑偶数页，无页眉页码）
+  const trailingBlanks = !grid.isFold ? Math.max(0, Math.min(8, style.paper.trailingBlankPages ?? 0)) : 0;
+  for (let i = 0; i < trailingBlanks; i++) {
+    lines.push(`#page(header: none, footer: none, background: none, foreground: none)[]`);
+  }
+
   return lines.filter((l) => l !== undefined).join('\n');
 }

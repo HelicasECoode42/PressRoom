@@ -119,6 +119,8 @@ export interface BookStyle {
     bleedMm: 0 | 3 | 5;
     paperWeightGsm: 70 | 80 | 100;
     paperType: 'dowling' | 'bulky-novel' | 'coated';
+    /** 末尾手动/自动补充的空白尾页数（用于骑马钉凑 4 的倍数或胶装凑偶数页） */
+    trailingBlankPages?: number;
     paperBgPreview: string;
   };
   margins: {

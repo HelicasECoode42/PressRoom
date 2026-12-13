@@ -40,6 +40,7 @@ export interface PaginatedPage {
   chapterTitle: string;
   chapterTags: string[];
   isChapterStart: boolean;
+  isBlankPad?: boolean;
   hasFootnote: boolean;
   masterClass: PageMasterClass;
   heading?: PaginatedItem;
@@ -347,6 +348,21 @@ export function useBookPagination(
     }
 
     if (curPage) nextPages.push(curPage);
+    const trailingBlanks = !grid.isFold ? Math.max(0, Math.min(8, book.style.paper.trailingBlankPages ?? 0)) : 0;
+    for (let i = 0; i < trailingBlanks; i++) {
+      const pageNumber = startOffsetPage + nextPages.length;
+      nextPages.push({
+        pageNumber,
+        chapterId: '__blank__',
+        chapterTitle: '空白补页',
+        chapterTags: [],
+        isChapterStart: true,
+        isBlankPad: true,
+        hasFootnote: false,
+        masterClass: 'back-matter',
+        columns: Array.from({ length: colCount }, () => []),
+      });
+    }
     stage.innerHTML = '';
 
     const totalPhysicalPages = views.frontPages + nextPages.length;
@@ -380,6 +396,7 @@ export function useBookPagination(
     book.chapterOrder,
     book.chapters,
     book.style.roles,
+    book.style.paper.trailingBlankPages,
     book.style.templateId,
     book.style.typography,
     book.style.headerFooter.showFootnote,

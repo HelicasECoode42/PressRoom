@@ -557,13 +557,14 @@ export function BookSpreadCanvas({
     const boxT = +((grid.bleedMm + book.style.margins.topMm) * mm).toFixed(2);
     const boxB = +((grid.bleedMm + book.style.margins.bottomMm) * mm).toFixed(2);
 
-    if (!pageObj) {
+    if (!pageObj || pageObj.isBlankPad) {
       return (
         <div
-          className="page-inner relative z-10 h-full flex items-center justify-center tracking-[0.25em] text-[#bcb7ae] font-serif-sc"
+          className="page-inner relative z-10 h-full flex flex-col items-center justify-center gap-1 tracking-[0.25em] text-[#bcb7ae] font-serif-sc"
           style={{ fontSize: `${headPx}px` }}
         >
-          空白尾页
+          <span>{pageObj?.isBlankPad ? '空白补页（送印计页）' : '空白尾页'}</span>
+          {pageObj?.isBlankPad && <span className="font-mono text-[10px] tracking-normal">p.{pageObj.pageNumber}</span>}
         </div>
       );
     }

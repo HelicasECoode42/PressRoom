@@ -11,6 +11,7 @@ interface Props {
   spec: PrintSpecSummary;
   onChangePaperType: (paperType: BookStyle['paper']['paperType']) => void;
   onChangePaperWeight: (weight: BookStyle['paper']['paperWeightGsm']) => void;
+  onChangeTrailingBlanks?: (count: number) => void;
   onOpenCoverPreview?: () => void;
 }
 
@@ -23,8 +24,10 @@ export function PrintSpecCard({
   spec,
   onChangePaperType,
   onChangePaperWeight,
+  onChangeTrailingBlanks,
   onOpenCoverPreview,
 }: Props) {
+  const trailingBlanks = Math.max(0, Math.min(8, paper.trailingBlankPages ?? 0));
   return (
     <div className="p-2.5 rounded-lg bg-stone-50 border border-stone-200 space-y-2.5">
       <div className="flex items-center justify-between">
@@ -110,9 +113,44 @@ export function PrintSpecCard({
         </div>
       )}
 
+      {!spec.isFold && onChangeTrailingBlanks && (
+        <div className="flex items-center justify-between gap-2 bg-white rounded border border-stone-200 px-2 py-1.5 text-[11px]">
+          <span className="text-stone-600">末尾空白补页</span>
+          <div className="flex items-center gap-1.5">
+            {spec.padPagesNeeded > 0 && trailingBlanks + spec.padPagesNeeded <= 8 && (
+              <button
+                type="button"
+                onClick={() => onChangeTrailingBlanks(trailingBlanks + spec.padPagesNeeded)}
+                className="px-2 py-0.5 rounded bg-stone-900 text-white hover:bg-stone-800 text-[10px] font-medium"
+              >
+                一键补 {spec.padPagesNeeded} 页
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={trailingBlanks <= 0}
+              onClick={() => onChangeTrailingBlanks(Math.max(0, trailingBlanks - 1))}
+              className="w-5 h-5 rounded border border-stone-200 text-stone-600 hover:bg-stone-100 disabled:opacity-35"
+            >
+              −
+            </button>
+            <span className="font-mono w-5 text-center text-stone-800">{trailingBlanks}</span>
+            <button
+              type="button"
+              disabled={trailingBlanks >= 8}
+              onClick={() => onChangeTrailingBlanks(Math.min(8, trailingBlanks + 1))}
+              className="w-5 h-5 rounded border border-stone-200 text-stone-600 hover:bg-stone-100 disabled:opacity-35"
+            >
+              +
+            </button>
+          </div>
+        </div>
+      )}
+
       {!spec.isFold && onOpenCoverPreview && (
         <button
           type="button"
+          data-tour="cover"
           onClick={onOpenCoverPreview}
           className="w-full py-1.5 rounded-md border border-stone-300 bg-white hover:bg-stone-100 text-[11px] font-medium text-stone-800 transition"
         >
