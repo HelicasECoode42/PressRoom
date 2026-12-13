@@ -29,6 +29,8 @@ interface PaginatedItem {
   assetId?: string;
   widthPercent?: number;
   caption?: string;
+  artist?: string;
+  fullPage?: boolean;
   isContinuation?: boolean;
   sliceStart: number;
   sliceEnd: number;
@@ -41,6 +43,7 @@ export interface PaginatedPage {
   chapterTags: string[];
   isChapterStart: boolean;
   isBlankPad?: boolean;
+  isIllustrationPage?: boolean;
   hasFootnote: boolean;
   masterClass: PageMasterClass;
   heading?: PaginatedItem;
@@ -225,6 +228,7 @@ export function useBookPagination(
 
       let columnIndex = 0;
       let usedHeight = 0;
+      let forceNewPageBeforeNext = false;
       const currentColumn = () => curPage!.columns[columnIndex];
       const advanceColumn = () => {
         if (columnIndex + 1 === colCount) {
@@ -238,6 +242,38 @@ export function useBookPagination(
       };
 
       for (const block of chBlocks) {
+        // 轻小说式独立插图页：独占一页（无页眉页码），前后自动分页
+        if (block.type === 'image' && block.fullPage && !grid.isFold) {
+          openPage(chId, ch.title, ch.tags, ch.kind, false);
+          curPage!.isIllustrationPage = true;
+          curPage!.masterClass = 'special-page';
+          curPage!.columns[0].push({
+            chapterId: chId,
+            blockId: block.id,
+            type: 'image',
+            raw: block.raw,
+            assetId: block.assetId,
+            widthPercent: block.widthPercent,
+            caption: block.caption,
+            artist: block.artist,
+            fullPage: true,
+            sliceStart: 0,
+            sliceEnd: block.raw.length,
+          });
+          columnIndex = 0;
+          usedHeight = bodyHeight;
+          forceNewPageBeforeNext = true;
+          continue;
+        }
+
+        if (forceNewPageBeforeNext) {
+          openPage(chId, ch.title, ch.tags, ch.kind, false);
+          columnIndex = 0;
+          columnLimit = bodyHeight;
+          usedHeight = 0;
+          forceNewPageBeforeNext = false;
+        }
+
         if (block.type === 'scene-break' || block.type === 'section' || block.type === 'letter' || block.type === 'poem' || block.type === 'image') {
           const quotePx = +(r.quote.fontSizePt * 0.352778 * mm).toFixed(2);
           const quoteFontClass = getFontCssClass(r.quote.fontId, allFonts);
@@ -279,6 +315,8 @@ export function useBookPagination(
             assetId: block.assetId,
             widthPercent: block.widthPercent,
             caption: block.caption,
+            artist: block.artist,
+            fullPage: block.fullPage,
             sliceStart: 0,
             sliceEnd: block.raw.length,
           });

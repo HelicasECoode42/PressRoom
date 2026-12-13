@@ -35,7 +35,7 @@ function getTestCompiler(): Promise<WasmCompiler> {
 const pdfHeader = (bytes: Uint8Array) => new TextDecoder('ascii').decode(bytes.slice(0, 5));
 
 describe('Typst WASM real PDF compilation', () => {
-  it('compiles all 4 builtin templates, inline markdown, all block types, and fold mode into valid PDFs', async () => {
+  it('compiles all 5 builtin templates, inline markdown, all block types (including full-page illustrations), and fold mode into valid PDFs', async () => {
     const compiler = await getTestCompiler();
     const templates = createBuiltinTemplates();
 
@@ -45,7 +45,8 @@ describe('Typst WASM real PDF compilation', () => {
       { id: 'sb1', type: 'scene-break', raw: '' },
       { id: 'l1', type: 'letter', raw: '见字如晤。\n一切安好。', signature: '友人', date: '秋日' },
       { id: 'pm1', type: 'poem', raw: '第一行诗\n第二行诗' },
-      { id: 'im1', type: 'image', raw: '', caption: '插图占位' },
+      { id: 'im1', type: 'image', raw: '', caption: '文内插图占位', artist: '@画师甲' },
+      { id: 'im2', type: 'image', raw: '', fullPage: true, widthPercent: 92, caption: '轻小说独立插图页' },
     ];
 
     for (const tpl of templates) {

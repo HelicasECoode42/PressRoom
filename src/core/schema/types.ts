@@ -69,6 +69,10 @@ export interface ContentBlock {
   assetId?: string;
   widthPercent?: number;
   caption?: string;
+  /** 可选画师署名（留空时不渲染，不强制显示 @） */
+  artist?: string;
+  /** 轻小说式独立插图页：独占一页、无页眉页码、居中展示 */
+  fullPage?: boolean;
 }
 
 export type ChapterKind = 'preface' | 'chapter' | 'interlude' | 'afterword';

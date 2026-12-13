@@ -104,6 +104,8 @@ const blockSchema = z
     assetId: z.string().max(160).optional(),
     widthPercent: z.number().optional(),
     caption: z.string().max(400).optional(),
+    artist: z.string().max(120).optional(),
+    fullPage: z.boolean().optional(),
   })
   .passthrough();
 

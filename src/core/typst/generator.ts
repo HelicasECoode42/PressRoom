@@ -525,18 +525,45 @@ export function generateTypstSource(
       } else if (blk.type === 'image') {
         const mappedImg = options.blockImageMap?.[blk.id];
         const safeImgPath = mappedImg && /^images\/[A-Za-z0-9._-]+$/.test(mappedImg) ? mappedImg : null;
-        const widthPct = Math.max(15, Math.min(100, blk.widthPercent ?? 80));
-        lines.push(
-          `#block(above: 8pt, below: 8pt, width: 100%)[`,
-          `  #set par(first-line-indent: 0em)`,
-          safeImgPath
-            ? `  #align(center)[#image("${safeImgPath}", width: ${widthPct}%)]`
-            : `  #align(center)[#box(width: ${widthPct}%, stroke: 0.5pt + luma(70%), inset: 8pt)[#text(size: ${style.roles.footnote.fontSizePt}pt, fill: luma(50%))[${escapeTypstText(blk.caption || '插图占位')}]]]`,
-          blk.caption
-            ? `  #v(3pt)\n  #align(center)[#text(font: ${footnoteFontTuple}, size: ${style.roles.footnote.fontSizePt}pt, fill: rgb("${style.roles.footnote.color}"))[${escapeTypstText(blk.caption)}]]`
-            : '',
-          `]`,
-        );
+        const widthPct = Math.max(15, Math.min(100, blk.widthPercent ?? (blk.fullPage ? 92 : 80)));
+        const captionText = blk.caption?.trim() ?? '';
+        const artistText = blk.artist?.trim() ?? '';
+        const metaLines: string[] = [];
+        if (captionText) {
+          metaLines.push(
+            `  #v(4pt)\n  #align(center)[#text(font: ${footnoteFontTuple}, size: ${style.roles.footnote.fontSizePt}pt, fill: rgb("${style.roles.footnote.color}"))[${escapeTypstText(captionText)}]]`,
+          );
+        }
+        if (artistText) {
+          const artistDisplay = artistText.startsWith('@') ? artistText : `插图 / ${artistText}`;
+          metaLines.push(
+            `  #v(${captionText ? '1.5pt' : '4pt'})\n  #align(center)[#text(font: ${footnoteFontTuple}, size: ${Math.max(6.8, +(style.roles.footnote.fontSizePt - 0.5).toFixed(1))}pt, fill: luma(48%))[${escapeTypstText(artistDisplay)}]]`,
+          );
+        }
+
+        if (blk.fullPage && !grid.isFold) {
+          lines.push(
+            `#page(columns: 1, header: none, footer: none)[`,
+            `  #set par(first-line-indent: 0em)`,
+            `  #v(1fr)`,
+            safeImgPath
+              ? `  #align(center)[#image("${safeImgPath}", width: ${widthPct}%, height: 82%, fit: "contain")]`
+              : `  #align(center)[#box(width: ${widthPct}%, height: 60%, stroke: 0.5pt + luma(70%), inset: 12pt)[#align(center + horizon)[#text(size: ${style.roles.footnote.fontSizePt}pt, fill: luma(50%))[${escapeTypstText(captionText || '独立插图页占位')}]]]]`,
+            ...metaLines,
+            `  #v(1fr)`,
+            `]`,
+          );
+        } else {
+          lines.push(
+            `#block(above: 8pt, below: 8pt, width: 100%)[`,
+            `  #set par(first-line-indent: 0em)`,
+            safeImgPath
+              ? `  #align(center)[#image("${safeImgPath}", width: ${widthPct}%)]`
+              : `  #align(center)[#box(width: ${widthPct}%, stroke: 0.5pt + luma(70%), inset: 8pt)[#text(size: ${style.roles.footnote.fontSizePt}pt, fill: luma(50%))[${escapeTypstText(captionText || '插图占位')}]]]`,
+            ...metaLines,
+            `]`,
+          );
+        }
       } else if (blk.type === 'paragraph') {
         const paraContent = renderInlineToTypst(blk.raw, {
           showFootnote: style.headerFooter.showFootnote,

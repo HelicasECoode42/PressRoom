@@ -10,6 +10,7 @@ import {
   FileUp,
   GripVertical,
   HelpCircle,
+  ImagePlus,
   Layers,
   LayoutGrid,
   Plus,
@@ -77,6 +78,7 @@ import { PdfProofDialog } from './ui/PdfProofDialog';
 import { ChapterDetails } from './ui/ChapterDetails';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { ImportModal } from './ui/ImportModal';
+import { IllustrationModal, type IllustrationDraft } from './ui/IllustrationModal';
 import { OnboardingModal } from './ui/OnboardingModal';
 import { TemplateVaultModal } from './ui/TemplateVaultModal';
 import { EASE_OUT, animateSharedPill, getMotionDuration, prefersReducedMotion } from './ui/motion';
@@ -140,6 +142,7 @@ export default function App() {
   const [importOpen, setImportOpen] = useState(false);
   const [coverOpen, setCoverOpen] = useState(false);
   const [foldModalOpen, setFoldModalOpen] = useState(false);
+  const [illustrationTarget, setIllustrationTarget] = useState<{ chapterId: string; blockId?: string } | null>(null);
   const [guideOpen, setGuideOpen] = useState(() => {
     try {
       return !localStorage.getItem('pressroom_onboarding_done');
@@ -654,6 +657,75 @@ export default function App() {
     } else if (skipped > 0) {
       notify(`没有可用的图片：仅支持 PNG / JPG / WebP / GIF / SVG，且单个不超过 12MB`);
     }
+  };
+
+  const handleSubmitIllustration = async (draft: IllustrationDraft) => {
+    if (!illustrationTarget) return;
+    const { chapterId, blockId } = illustrationTarget;
+    let assetId = draft.assetId;
+
+    if (draft.file) {
+      const file = draft.file;
+      const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+      const ALLOWED_IMAGE = /^image\/(png|jpe?g|webp|svg\+xml)$/i;
+      if (!ALLOWED_IMAGE.test(file.type) || file.size > MAX_IMAGE_BYTES) {
+        throw new Error('仅支持 15MB 以内的 PNG / JPG / WebP / SVG 图片');
+      }
+      const now = Date.now();
+      const newAssetId = `illu-${now}-${Math.random().toString(36).slice(2, 5)}`;
+      const safeBlob: Blob =
+        file.type === 'image/svg+xml'
+          ? new Blob([sanitizeSvgMarkup(await file.text())], { type: 'image/svg+xml' })
+          : file;
+      const objectUrl = URL.createObjectURL(safeBlob);
+      try {
+        const image = new Image();
+        image.src = objectUrl;
+        await image.decode();
+        if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth * image.naturalHeight > 32_000_000) {
+          throw new Error('图片尺寸超过 3200 万像素');
+        }
+        await db.assets.put({
+          id: newAssetId,
+          name: file.name,
+          mimeType: file.type || 'image/png',
+          kind: 'image',
+          blob: safeBlob,
+          width: image.naturalWidth,
+          height: image.naturalHeight,
+          createdAt: now,
+        });
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        throw err instanceof Error ? err : new Error('写入本地图库失败');
+      }
+      setDecorUploadUrls((prev) => ({ ...prev, [newAssetId]: trackObjectUrl(objectUrl) }));
+      assetId = newAssetId;
+    }
+
+    const curBlocks = [...(blocksMap[chapterId] ?? [])];
+    const nextBlock: ContentBlock = {
+      id: blockId ?? `img-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      type: 'image',
+      raw: '',
+      assetId,
+      widthPercent: draft.widthPercent,
+      fullPage: draft.fullPage,
+      ...(draft.caption ? { caption: draft.caption } : {}),
+      ...(draft.artist ? { artist: draft.artist } : {}),
+    };
+
+    if (blockId) {
+      const idx = curBlocks.findIndex((b) => b.id === blockId);
+      if (idx >= 0) curBlocks[idx] = nextBlock;
+      else curBlocks.push(nextBlock);
+    } else if (draft.position === 'start') {
+      curBlocks.unshift(nextBlock);
+    } else {
+      curBlocks.push(nextBlock);
+    }
+    store.setChapterBlocks(chapterId, curBlocks);
+    notify(blockId ? '已更新插图设置' : draft.fullPage ? '已插入轻小说独立插图页' : '已插入文内插图');
   };
 
   const auditIssueKey = (issue: (typeof locatedIssues)[number]) =>
@@ -1325,17 +1397,30 @@ export default function App() {
                   );
                 })}
 
-                <button
-                  onClick={() => {
-                    void store.addChapter().then((newId) => {
-                      if (newId) notify('已新建章节，切至「改文字」即可撰写');
-                    });
-                  }}
-                  className="w-full mt-2 py-1.5 rounded-md border border-dashed border-stone-300 text-stone-600 hover:bg-stone-50 hover:text-stone-900 flex items-center justify-center gap-1 transition"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>新建章节</span>
-                </button>
+                <div className="mt-2 grid grid-cols-2 gap-1.5">
+                  <button
+                    onClick={() => {
+                      void store.addChapter().then((newId) => {
+                        if (newId) notify('已新建章节，切至「改文字」即可撰写');
+                      });
+                    }}
+                    className="py-1.5 rounded-md border border-dashed border-stone-300 text-stone-600 hover:bg-stone-50 hover:text-stone-900 flex items-center justify-center gap-1 transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>新建章节</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      const targetCh = activeChapterId || activeBook.chapterOrder[0];
+                      if (targetCh) setIllustrationTarget({ chapterId: targetCh });
+                    }}
+                    title="在当前章节插入轻小说式独立插图页或文内插图"
+                    className="py-1.5 rounded-md border border-dashed border-stone-300 text-stone-600 hover:bg-stone-50 hover:text-stone-900 flex items-center justify-center gap-1 transition"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    <span>插入插图页</span>
+                  </button>
+                </div>
 
                 {activeChapter && (
                   <ChapterDetails key={activeChapter.id} chapter={activeChapter}
@@ -1433,6 +1518,7 @@ export default function App() {
             }}
             onUpdateDecorPos={(layerId, xPct, yPct) => store.updateDecorLayer(layerId, { xPct, yPct })}
             onUpdateDecorSize={(layerId, sizeMm) => store.updateDecorLayer(layerId, { sizeMm })}
+            onEditIllustration={(chapterId, blockId) => setIllustrationTarget({ chapterId, blockId })}
             onToast={notify}
           />
         </main>
@@ -2177,6 +2263,27 @@ export default function App() {
         onUpdateCover={(patch) => store.updateBookCover(patch)}
         onClose={() => setCoverOpen(false)}
         onNotify={notify}
+      />
+      <IllustrationModal
+        open={illustrationTarget !== null}
+        chapterTitle={
+          illustrationTarget ? (activeBook.chapters[illustrationTarget.chapterId]?.title ?? '当前章节') : ''
+        }
+        editingBlock={
+          illustrationTarget?.blockId
+            ? (blocksMap[illustrationTarget.chapterId]?.find((b) => b.id === illustrationTarget.blockId) ?? null)
+            : null
+        }
+        previewUrl={
+          illustrationTarget?.blockId
+            ? (() => {
+                const blk = blocksMap[illustrationTarget.chapterId]?.find((b) => b.id === illustrationTarget.blockId);
+                return blk?.assetId ? decorUploadUrls[blk.assetId] : undefined;
+              })()
+            : undefined
+        }
+        onClose={() => setIllustrationTarget(null)}
+        onSubmit={handleSubmitIllustration}
       />
       {foldModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">

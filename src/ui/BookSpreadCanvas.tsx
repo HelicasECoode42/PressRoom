@@ -40,6 +40,7 @@ interface Props {
   onSelectDecor: (layerId: string) => void;
   onUpdateDecorPos: (layerId: string, xPct: number, yPct: number) => void;
   onUpdateDecorSize: (layerId: string, sizeMm: number) => void;
+  onEditIllustration?: (chapterId: string, blockId: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -70,6 +71,7 @@ export function BookSpreadCanvas({
   onSelectDecor,
   onUpdateDecorPos,
   onUpdateDecorSize,
+  onEditIllustration,
   onToast,
 }: Props) {
   const spreadViewRef = useRef<HTMLDivElement | null>(null);
@@ -841,23 +843,77 @@ export function BookSpreadCanvas({
 
     if (item.type === 'image') {
       const imgUrl = item.assetId ? decorUploadUrls[item.assetId] : undefined;
-      const widthPct = Math.max(15, Math.min(100, item.widthPercent ?? 80));
+      const widthPct = Math.max(15, Math.min(100, item.widthPercent ?? (item.fullPage ? 92 : 80)));
+      const artistText = item.artist?.trim() ?? '';
+      const artistDisplay = artistText ? (artistText.startsWith('@') ? artistText : `插图 / ${artistText}`) : '';
+      const removeImage = (ev: React.MouseEvent) => {
+        ev.stopPropagation();
+        const nextBlocks = (blocksMap[item.chapterId] ?? []).filter((b) => b.id !== item.blockId);
+        onUpdateChapterBlocks(item.chapterId, nextBlocks);
+        onToast('已移除插图（可用 Ctrl+Z 撤销）');
+      };
       return (
-        <figure key={item.blockId} data-bid={item.blockId} className="my-2 flex flex-col items-center">
+        <figure
+          key={item.blockId}
+          data-bid={item.blockId}
+          className={`group relative flex flex-col items-center ${item.fullPage ? 'h-full justify-center my-0' : 'my-2'}`}
+        >
+          {(mode === 'text' || mode === 'decor') && (
+            <div className="absolute top-1 right-1 z-20 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
+              {onEditIllustration && (
+                <button
+                  type="button"
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    onEditIllustration(item.chapterId, item.blockId);
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-white/95 border border-stone-300 text-[9px] text-stone-700 hover:border-stone-900 shadow-2xs cursor-pointer"
+                >
+                  编辑
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={removeImage}
+                className="px-1.5 py-0.5 rounded bg-white/95 border border-stone-300 text-[9px] text-stone-600 hover:text-red-600 hover:border-red-300 shadow-2xs cursor-pointer"
+              >
+                × 移除
+              </button>
+            </div>
+          )}
           {imgUrl ? (
-            <img src={imgUrl} alt={item.caption ?? ''} style={{ width: `${widthPct}%`, height: 'auto' }} />
+            <img
+              src={imgUrl}
+              alt={item.caption ?? ''}
+              style={{
+                width: `${widthPct}%`,
+                maxHeight: item.fullPage ? '82%' : undefined,
+                objectFit: item.fullPage ? 'contain' : undefined,
+                height: 'auto',
+              }}
+            />
           ) : (
             <div
-              className="border border-dashed border-stone-300 text-stone-400 text-center py-4 px-2"
+              className={`border border-dashed border-stone-300 text-stone-400 text-center px-2 flex items-center justify-center ${
+                item.fullPage ? 'py-16' : 'py-4'
+              }`}
               style={{ width: `${widthPct}%`, fontSize: `${footPx}px` }}
             >
-              {item.caption || '插图占位'}
+              {item.caption || (item.fullPage ? '独立插图页占位' : '插图占位')}
             </div>
           )}
           {item.caption && (
-            <figcaption className={`${fnClass} mt-1 text-center`} style={{ fontSize: `${footPx}px`, color: r.footnote.color }}>
+            <figcaption className={`${fnClass} mt-1.5 text-center`} style={{ fontSize: `${footPx}px`, color: r.footnote.color }}>
               {item.caption}
             </figcaption>
+          )}
+          {artistDisplay && (
+            <div
+              className={`${fnClass} text-center opacity-75 ${item.caption ? 'mt-0.5' : 'mt-1.5'}`}
+              style={{ fontSize: `${Math.max(7, +(footPx * 0.92).toFixed(1))}px`, color: r.footnote.color }}
+            >
+              {artistDisplay}
+            </div>
           )}
         </figure>
       );
@@ -1016,7 +1072,7 @@ export function BookSpreadCanvas({
     return (
       <>
         <div className="page-inner relative z-10 h-full">
-          {book.style.headerFooter.showHeader && !pageObj.isChapterStart && (
+          {book.style.headerFooter.showHeader && !pageObj.isChapterStart && !pageObj.isIllustrationPage && (
             <div
               className={`absolute ${headerFontClass} pb-1 truncate`}
               style={{
@@ -1039,20 +1095,26 @@ export function BookSpreadCanvas({
             className="h-full flex flex-col justify-between"
             style={{ padding: `${boxT}px ${boxR}px ${boxB}px ${boxL}px` }}
           >
-            <div className="min-h-0 w-full flex-1">
-              {pageObj.heading && renderItems([pageObj.heading])}
-              <div
-                className="grid items-start"
-                data-page-columns={grid.columns}
-                style={{ gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`, gap: 6 * mm }}
-              >
-                {Array.from({ length: grid.columns }, (_, index) => (
-                  <div key={index} className="flow-root min-w-0" data-page-column={index + 1}>
-                    {renderItems(pageObj.columns[index] ?? [])}
-                  </div>
-                ))}
+            {pageObj.isIllustrationPage ? (
+              <div className="min-h-0 w-full flex-1 flex flex-col justify-center">
+                {renderItems(pageObj.columns[0] ?? [])}
               </div>
-            </div>
+            ) : (
+              <div className="min-h-0 w-full flex-1">
+                {pageObj.heading && renderItems([pageObj.heading])}
+                <div
+                  className="grid items-start"
+                  data-page-columns={grid.columns}
+                  style={{ gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`, gap: 6 * mm }}
+                >
+                  {Array.from({ length: grid.columns }, (_, index) => (
+                    <div key={index} className="flow-root min-w-0" data-page-column={index + 1}>
+                      {renderItems(pageObj.columns[index] ?? [])}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {book.style.headerFooter.showFootnote && pageObj.hasFootnote && (
               <div className="pt-2 w-full">
@@ -1067,7 +1129,7 @@ export function BookSpreadCanvas({
             )}
           </div>
 
-          {book.style.headerFooter.showPageNum && (
+          {book.style.headerFooter.showPageNum && !pageObj.isIllustrationPage && (
             <div
               className={`absolute ${pageNumFontClass}`}
               style={{
