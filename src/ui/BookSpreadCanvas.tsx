@@ -864,17 +864,34 @@ export function BookSpreadCanvas({
 
     if (item.type === 'letter' || item.type === 'poem') {
       const padY = +(8 * 0.352778 * mm).toFixed(1);
+      const removeQuoteBlock = (ev: React.MouseEvent) => {
+        ev.stopPropagation();
+        const nextBlocks = (blocksMap[item.chapterId] ?? []).filter((b) => b.id !== item.blockId);
+        onUpdateChapterBlocks(item.chapterId, nextBlocks);
+        onToast(`已移除${item.title === 'AO3-META' ? ' AO3 标签档案框' : item.title ? ` ${item.title}` : '引文块'}（可用 Ctrl+Z 撤销）`);
+      };
+      const deleteBtn = mode === 'text' && (
+        <button
+          type="button"
+          onClick={removeQuoteBlock}
+          title="删除此块（可用 Ctrl+Z 撤销）"
+          className="absolute top-1 right-1 z-20 opacity-0 group-hover:opacity-100 focus:opacity-100 px-1.5 py-0.5 rounded bg-white/95 border border-stone-300 text-[9px] text-stone-600 hover:text-red-600 hover:border-red-300 shadow-2xs transition cursor-pointer"
+        >
+          × 删除
+        </button>
+      );
+
       if (item.type === 'letter' && item.title === 'AO3-META') {
         const metaPx = Math.max(7, +(quotePx * 0.88).toFixed(2));
         const rows = item.raw
           .split(/\r?\n/)
-          .map((line) => line.trim())
+          .map((line) => line.replace(/\s+([,;:.!?])/g, '$1').trim())
           .filter(Boolean);
         return (
           <div
             key={item.blockId}
             data-bid={item.blockId}
-            className={quoteFontClass}
+            className={`group relative ${quoteFontClass}`}
             style={{
               marginTop: `${+(2 * 0.352778 * mm).toFixed(1)}px`,
               marginBottom: `${+(6 * 0.352778 * mm).toFixed(1)}px`,
@@ -884,24 +901,25 @@ export function BookSpreadCanvas({
               lineHeight: 1.45,
               color: r.quote.color,
               display: 'grid',
-              gridTemplateColumns: 'auto 1fr',
+              gridTemplateColumns: 'auto minmax(0, 1fr)',
               gap: `${+(3.5 * 0.352778 * mm).toFixed(1)}px ${+(7 * 0.352778 * mm).toFixed(1)}px`,
             }}
           >
+            {deleteBtn}
             {rows.map((line, rIdx) => {
               const colonIdx = line.indexOf(':');
               if (colonIdx > 0) {
                 return (
                   <div key={rIdx} className="contents">
                     <span className="font-bold whitespace-nowrap">{line.slice(0, colonIdx + 1).trim()}</span>
-                    <span>{line.slice(colonIdx + 1).trim()}</span>
+                    <span className="min-w-0 break-words">{line.slice(colonIdx + 1).trim()}</span>
                   </div>
                 );
               }
               return (
                 <div key={rIdx} className="contents">
                   <span />
-                  <span>{line}</span>
+                  <span className="min-w-0 break-words">{line}</span>
                 </div>
               );
             })}
@@ -915,7 +933,7 @@ export function BookSpreadCanvas({
           <div
             key={item.blockId}
             data-bid={item.blockId}
-            className={quoteFontClass}
+            className={`group relative ${quoteFontClass}`}
             style={{
               marginTop: `${+(4 * 0.352778 * mm).toFixed(1)}px`,
               marginBottom: `${+(6 * 0.352778 * mm).toFixed(1)}px`,
@@ -924,6 +942,7 @@ export function BookSpreadCanvas({
               lineHeight: 1.55,
             }}
           >
+            {deleteBtn}
             <div
               className="font-bold mb-0.5"
               style={{ fontSize: `${Math.max(7.5, +(quotePx * 0.92).toFixed(2))}px`, color: headingColor }}
@@ -948,7 +967,7 @@ export function BookSpreadCanvas({
         <div
           key={item.blockId}
           data-bid={item.blockId}
-          className={quoteFontClass}
+          className={`group relative ${quoteFontClass}`}
           style={{
             padding: item.type === 'poem' ? `${padY}px 1.5em` : isAo3Quote ? `${padY}px 0.8em ${padY}px 1.1em` : `${padY}px 1em ${padY}px 2em`,
             marginLeft: isAo3Quote ? '0.6em' : undefined,
@@ -962,6 +981,7 @@ export function BookSpreadCanvas({
             whiteSpace: 'pre-wrap',
           }}
         >
+          {deleteBtn}
           <div dangerouslySetInnerHTML={{ __html: formatInlineCollapsed(item.raw, quotePx) }} />
           {item.signature && <div className="text-right mt-1">{item.signature}</div>}
           {item.date && <div className="text-right opacity-70 text-[0.9em]">{item.date}</div>}
@@ -1266,6 +1286,9 @@ export function BookSpreadCanvas({
             ) : (
               <div className="min-h-0 w-full flex-1">
                 {pageObj.heading && renderItems([pageObj.heading])}
+                {pageObj.prefaceBlocks && pageObj.prefaceBlocks.length > 0 && (
+                  <div className="w-full">{renderItems(pageObj.prefaceBlocks)}</div>
+                )}
                 <div
                   className="grid items-start"
                   data-page-columns={grid.columns}

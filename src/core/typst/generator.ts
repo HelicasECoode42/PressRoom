@@ -465,10 +465,79 @@ export function generateTypstSource(
       return '';
     })();
 
-    lines.push(
-      `#metadata((num: "${chNumStr}", title: "${chTitleStr}", author: "${chAuthorStr}")) <ch-entry>`,
-      `#metadata("${chTitleStr}") <ch-title>`,
-      `#metadata((kind: "${ch.kind}", id: "${escapeTypstString(chId)}", tags: (${ch.tags.map((tag) => `"${escapeTypstString(tag)}",`).join(' ')}))) <ch-opener>`,
+    const renderLetterBlock = (blk: ContentBlock): string[] => {
+      const letterBody = renderInlineToTypst(blk.raw, { showFootnote: style.headerFooter.showFootnote }).replace(/\r?\n/g, ' \\\n  ');
+      if (blk.title === 'AO3-META') {
+        const metaSizePt = Math.max(7, +(style.roles.quote.fontSizePt * 0.88).toFixed(1));
+        const rows = blk.raw
+          .split(/\r?\n/)
+          .map((line) => line.replace(/\s+([,;:.!?])/g, '$1').trim())
+          .filter(Boolean)
+          .map((line) => {
+            const colonIdx = line.indexOf(':');
+            if (colonIdx > 0) {
+              const k = escapeTypstText(line.slice(0, colonIdx + 1).trim());
+              const v = escapeTypstText(line.slice(colonIdx + 1).trim());
+              return `    text(weight: "bold")[${k}], [${v}],`;
+            }
+            return `    [], [${escapeTypstText(line)}],`;
+          });
+        return [
+          `#block(width: 100%, above: 2pt, below: 6pt, inset: (x: 9pt, y: 7pt), stroke: 0.6pt + luma(42%))[`,
+          `  #set par(first-line-indent: 0em, justify: false, leading: 0.45em)`,
+          `  #set text(font: ${quoteFontTuple}, size: ${metaSizePt}pt, fill: rgb("${style.roles.quote.color}"))`,
+          `  #grid(columns: (auto, 1fr), column-gutter: 7pt, row-gutter: 3.5pt, align: (left + top, left + top),`,
+          ...rows,
+          `  )`,
+          `]`,
+        ];
+      }
+      if (blk.title === 'Summary' || blk.title === 'Notes') {
+        const headingColor = style.templateId === 'ao3-classic' ? style.typography.accentColor : style.roles.quote.color;
+        return [
+          `#block(width: 100%, above: 4pt, below: 6pt)[`,
+          `  #set par(first-line-indent: 0em, justify: false)`,
+          `  #text(font: ${quoteFontTuple}, size: ${Math.max(7.5, +(style.roles.quote.fontSizePt * 0.92).toFixed(1))}pt, weight: "bold", fill: rgb("${headingColor}"))[${escapeTypstText(blk.title)}]`,
+          `  #v(2pt)`,
+          `  #block(width: 100%, inset: (left: 0.9em, right: 0.4em, y: 2pt), stroke: (left: 1.2pt + rgb("${headingColor}").lighten(45%)))[`,
+          `    #set par(first-line-indent: 0em, justify: ${style.roles.quote.align === 'justify' ? 'true' : 'false'}, leading: 0.55em)`,
+          `    #align(${quoteAlign})[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}")${formatTrackingArg(style.roles.quote.trackingEm)})[${letterBody}]]`,
+          `  ]`,
+          `]`,
+        ];
+      }
+      if (style.templateId === 'ao3-classic') {
+        return [
+          `#pad(left: 0.6em, top: 8pt, bottom: 8pt)[#block(width: 100%, inset: (left: 1.1em, right: 0.8em, y: 2pt), stroke: (left: 1.4pt + rgb("${style.typography.accentColor}").lighten(35%)))[`,
+          `  #set par(first-line-indent: 0em, justify: ${style.roles.quote.align === 'justify' ? 'true' : 'false'})`,
+          `  #align(${quoteAlign})[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}")${formatTrackingArg(style.roles.quote.trackingEm)})[${letterBody}]]`,
+          blk.signature ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, fill: rgb("${style.roles.quote.color}"))[${escapeTypstText(blk.signature)}]]` : '',
+          blk.date ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${Math.max(7.5, +(style.roles.quote.fontSizePt - 0.5).toFixed(1))}pt, fill: luma(45%))[${escapeTypstText(blk.date)}]]` : '',
+          `]]`,
+        ];
+      }
+      return [
+        `#pad(left: 2em, right: 1em, top: 8pt, bottom: 8pt)[`,
+        `  #set par(first-line-indent: 0em, justify: ${style.roles.quote.align === 'justify' ? 'true' : 'false'})`,
+        `  #align(${quoteAlign})[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}")${formatTrackingArg(style.roles.quote.trackingEm)})[${letterBody}]]`,
+        blk.signature ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, fill: rgb("${style.roles.quote.color}"))[${escapeTypstText(blk.signature)}]]` : '',
+        blk.date ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${Math.max(7.5, +(style.roles.quote.fontSizePt - 0.5).toFixed(1))}pt, fill: luma(45%))[${escapeTypstText(blk.date)}]]` : '',
+        `]`,
+      ];
+    };
+
+    const isAo3Preface = (b: ContentBlock) =>
+      b.type === 'letter' && (b.title === 'AO3-META' || b.title === 'Summary' || b.title === 'Notes');
+    let bodyStartIdx = 0;
+    const prefaceTypstLines: string[] = [];
+    if (!grid.isFold && typstColumns > 1) {
+      while (bodyStartIdx < blocks.length && isAo3Preface(blocks[bodyStartIdx])) {
+        prefaceTypstLines.push(...renderLetterBlock(blocks[bodyStartIdx]));
+        bodyStartIdx++;
+      }
+    }
+
+    const openerBlockLines = [
       `#block(above: 0mm, below: 5.5mm, width: 100%, sticky: true)[`,
       `  #set par(first-line-indent: 0em)`,
       style.templateId === 'editorial-sans'
@@ -486,9 +555,27 @@ export function generateTypstSource(
         : '',
       openerDecor,
       `]`,
+    ];
+
+    lines.push(
+      `#metadata((num: "${chNumStr}", title: "${chTitleStr}", author: "${chAuthorStr}")) <ch-entry>`,
+      `#metadata("${chTitleStr}") <ch-title>`,
+      `#metadata((kind: "${ch.kind}", id: "${escapeTypstString(chId)}", tags: (${ch.tags.map((tag) => `"${escapeTypstString(tag)}",`).join(' ')}))) <ch-opener>`,
     );
 
-    for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
+    if (!grid.isFold && typstColumns > 1) {
+      // 双栏模式下，章标题与章首 AO3 标签/Summary/Notes 跨双栏全宽置顶，下方正文双栏排布
+      lines.push(
+        `#place(top, scope: "parent", float: true, clearance: 5mm)[`,
+        ...openerBlockLines,
+        ...prefaceTypstLines,
+        `]`,
+      );
+    } else {
+      lines.push(...openerBlockLines);
+    }
+
+    for (let bIdx = bodyStartIdx; bIdx < blocks.length; bIdx++) {
       const blk = blocks[bIdx];
       if (blk.type === 'scene-break') {
         lines.push(`#scene-break()`);
@@ -501,63 +588,7 @@ export function generateTypstSource(
           `#block(above: 18pt, below: 10pt, sticky: true, width: 100%)[\n  #set par(first-line-indent: 0em)\n  #align(${sectionAlign})[${numPart}${titlePart}]\n]`,
         );
       } else if (blk.type === 'letter') {
-        const letterBody = renderInlineToTypst(blk.raw, { showFootnote: style.headerFooter.showFootnote }).replace(/\r?\n/g, ' \\\n  ');
-        if (blk.title === 'AO3-META') {
-          const metaSizePt = Math.max(7, +(style.roles.quote.fontSizePt * 0.88).toFixed(1));
-          const rows = blk.raw
-            .split(/\r?\n/)
-            .map((line) => line.trim())
-            .filter(Boolean)
-            .map((line) => {
-              const colonIdx = line.indexOf(':');
-              if (colonIdx > 0) {
-                const k = escapeTypstText(line.slice(0, colonIdx + 1).trim());
-                const v = escapeTypstText(line.slice(colonIdx + 1).trim());
-                return `    text(weight: "bold")[${k}], [${v}],`;
-              }
-              return `    [], [${escapeTypstText(line)}],`;
-            });
-          lines.push(
-            `#block(width: 100%, above: 2pt, below: 6pt, inset: (x: 9pt, y: 7pt), stroke: 0.6pt + luma(42%))[`,
-            `  #set par(first-line-indent: 0em, justify: false, leading: 0.45em)`,
-            `  #set text(font: ${quoteFontTuple}, size: ${metaSizePt}pt, fill: rgb("${style.roles.quote.color}"))`,
-            `  #grid(columns: (auto, 1fr), column-gutter: 7pt, row-gutter: 3.5pt, align: (left + top, left + top),`,
-            ...rows,
-            `  )`,
-            `]`,
-          );
-        } else if (blk.title === 'Summary' || blk.title === 'Notes') {
-          const headingColor = style.templateId === 'ao3-classic' ? style.typography.accentColor : style.roles.quote.color;
-          lines.push(
-            `#block(width: 100%, above: 4pt, below: 6pt)[`,
-            `  #set par(first-line-indent: 0em, justify: false)`,
-            `  #text(font: ${quoteFontTuple}, size: ${Math.max(7.5, +(style.roles.quote.fontSizePt * 0.92).toFixed(1))}pt, weight: "bold", fill: rgb("${headingColor}"))[${escapeTypstText(blk.title)}]`,
-            `  #v(2pt)`,
-            `  #block(width: 100%, inset: (left: 0.9em, right: 0.4em, y: 2pt), stroke: (left: 1.2pt + rgb("${headingColor}").lighten(45%)))[`,
-            `    #set par(first-line-indent: 0em, justify: ${style.roles.quote.align === 'justify' ? 'true' : 'false'}, leading: 0.55em)`,
-            `    #align(${quoteAlign})[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}")${formatTrackingArg(style.roles.quote.trackingEm)})[${letterBody}]]`,
-            `  ]`,
-            `]`,
-          );
-        } else if (style.templateId === 'ao3-classic') {
-          lines.push(
-            `#pad(left: 0.6em, top: 8pt, bottom: 8pt)[#block(width: 100%, inset: (left: 1.1em, right: 0.8em, y: 2pt), stroke: (left: 1.4pt + rgb("${style.typography.accentColor}").lighten(35%)))[`,
-            `  #set par(first-line-indent: 0em, justify: ${style.roles.quote.align === 'justify' ? 'true' : 'false'})`,
-            `  #align(${quoteAlign})[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}")${formatTrackingArg(style.roles.quote.trackingEm)})[${letterBody}]]`,
-            blk.signature ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, fill: rgb("${style.roles.quote.color}"))[${escapeTypstText(blk.signature)}]]` : '',
-            blk.date ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${Math.max(7.5, +(style.roles.quote.fontSizePt - 0.5).toFixed(1))}pt, fill: luma(45%))[${escapeTypstText(blk.date)}]]` : '',
-            `]]`,
-          );
-        } else {
-          lines.push(
-            `#pad(left: 2em, right: 1em, top: 8pt, bottom: 8pt)[`,
-            `  #set par(first-line-indent: 0em, justify: ${style.roles.quote.align === 'justify' ? 'true' : 'false'})`,
-            `  #align(${quoteAlign})[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}")${formatTrackingArg(style.roles.quote.trackingEm)})[${letterBody}]]`,
-            blk.signature ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, fill: rgb("${style.roles.quote.color}"))[${escapeTypstText(blk.signature)}]]` : '',
-            blk.date ? `  #align(right)[#text(font: ${quoteFontTuple}, size: ${Math.max(7.5, +(style.roles.quote.fontSizePt - 0.5).toFixed(1))}pt, fill: luma(45%))[${escapeTypstText(blk.date)}]]` : '',
-            `]`,
-          );
-        }
+        lines.push(...renderLetterBlock(blk));
       } else if (blk.type === 'poem') {
         const poemBody = blk.raw
           .split(/\r?\n/)

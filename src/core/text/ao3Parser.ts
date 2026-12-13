@@ -154,7 +154,14 @@ function extractAo3MetadataLines(prefaceSlice: string): string[] {
   let m: RegExpExecArray | null;
   while ((m = pairRegex.exec(dlMatch[1])) !== null) {
     const key = stripTagsPlain(m[1]).replace(/:$/, '').trim();
-    const val = stripTagsPlain(m[2]).replace(/\s+/g, ' ').trim();
+    let val = stripTagsPlain(m[2]).replace(/\s+/g, ' ').trim();
+    if (/^stats$/i.test(key)) {
+      val = val
+        .replace(/\s+(Words:)/gi, ' · $1')
+        .replace(/\s+(Chapters:)/gi, ' · $1')
+        .replace(/\s+(Updated:)/gi, ' · $1')
+        .replace(/\s+(Completed:)/gi, ' · $1');
+    }
     if (key && val) lines.push(`${key}: ${val}`);
   }
   return lines;

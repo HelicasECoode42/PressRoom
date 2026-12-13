@@ -47,6 +47,8 @@ export interface PaginatedPage {
   hasFootnote: boolean;
   masterClass: PageMasterClass;
   heading?: PaginatedItem;
+  /** 章首全宽前言块（如 AO3 标签档案盒 / Summary / Notes），双栏模式下跨两栏排布在正文上方 */
+  prefaceBlocks?: PaginatedItem[];
   columns: PaginatedItem[][];
 }
 
@@ -190,6 +192,62 @@ export function useBookPagination(
           ${author ? `<div class="${authorFontClass}" style="font-size:${chAuthorPx}px;font-weight:${r.chapterAuthor.fontWeight};margin-top:4px">文 / ${escapeHtml(author)}</div>` : ''}
         </div>`,
       );
+
+      // 将章首连续的 AO3 元数据盒 / Summary / Notes 作为全宽前言块，双栏模式下跨栏置顶，不再挤进窄栏
+      const isAo3PrefaceBlock = (blk: ContentBlock) =>
+        blk.type === 'letter' && (blk.title === 'AO3-META' || blk.title === 'Summary' || blk.title === 'Notes');
+      let bodyStartIndex = 0;
+      let prefaceH = 0;
+      const quotePxFull = +(r.quote.fontSizePt * 0.352778 * mm).toFixed(2);
+      const quoteFontClassFull = getFontCssClass(r.quote.fontId, allFonts);
+      const openerPrefaceItems: PaginatedItem[] = [];
+      if (!grid.isFold) {
+        while (bodyStartIndex < chBlocks.length && isAo3PrefaceBlock(chBlocks[bodyStartIndex])) {
+          const blk = chBlocks[bodyStartIndex];
+          let blkH = 0;
+          if (blk.title === 'AO3-META') {
+            const metaPx = Math.max(7, +(quotePxFull * 0.88).toFixed(2));
+            const rowsHtml = blk.raw
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean)
+              .map((line) => {
+                const idx = line.indexOf(':');
+                if (idx > 0) {
+                  return `<div style="font-weight:700;white-space:nowrap">${escapeHtml(line.slice(0, idx + 1))}</div><div style="min-width:0;overflow-wrap:anywhere">${escapeHtml(line.slice(idx + 1).trim())}</div>`;
+                }
+                return `<div></div><div>${escapeHtml(line)}</div>`;
+              })
+              .join('');
+            blkH = measureHtml(
+              `<div class="${quoteFontClassFull}" style="margin:2px 0 6px;padding:7px 9px;border:0.75px solid #666;font-size:${metaPx}px;line-height:1.45;display:grid;grid-template-columns:auto minmax(0,1fr);gap:3.5px 7px">${rowsHtml}</div>`,
+            );
+          } else {
+            blkH = measureHtml(
+              `<div class="${quoteFontClassFull}" style="margin:4px 0 6px;font-size:${quotePxFull}px;line-height:1.55"><div style="font-weight:700;margin-bottom:2px">${escapeHtml(blk.title ?? '')}</div><div style="padding:2px 0.4em 2px 0.9em;border-left:1.5px solid #999;white-space:pre-wrap">${formatInlineCollapsed(blk.raw, quotePxFull)}</div></div>`,
+            );
+          }
+          // 防止超长前言撑出首页面：能放进首页面才归入全宽前言，超出则退回正常流式分页
+          if (headerH + prefaceH + blkH > columnHeight - 16) break;
+          prefaceH += blkH;
+          openerPrefaceItems.push({
+            chapterId: chId,
+            blockId: blk.id,
+            type: 'letter',
+            raw: blk.raw,
+            title: blk.title,
+            signature: blk.signature,
+            date: blk.date,
+            sliceStart: 0,
+            sliceEnd: blk.raw.length,
+          });
+          bodyStartIndex++;
+        }
+      }
+      if (openerPrefaceItems.length > 0) {
+        cp.prefaceBlocks = openerPrefaceItems;
+      }
+
       stage.style.width = `${colW}px`;
       cp.heading = {
         chapterId: chId,
@@ -213,11 +271,12 @@ export function useBookPagination(
           `<p class="prose-cn ${bodyFontClass}" style="font-size:${bodyPx}px;line-height:${book.style.typography.leadingRatio};text-indent:${continuation ? 0 : book.style.typography.firstLineIndentEm}em;font-weight:${r.body.fontWeight}">${formatInlineCollapsed(fullRaw, bodyPx, sliceStart, sliceEnd) || '&nbsp;'}</p>`,
         );
 
-      const chapterOpenerHeight = bodyHeight - headerH;
+      const chapterOpenerHeight = Math.max(lineHeight, bodyHeight - headerH - prefaceH);
+      const bodyBlocks = chBlocks.slice(bodyStartIndex);
       let columnLimit = chapterOpenerHeight;
-      if (colCount === 2 && chBlocks.every((block) => block.type === 'paragraph')) {
-        let estimatedHeight = Math.max(0, chBlocks.length - 1) * paraGapPx;
-        for (const block of chBlocks) {
+      if (colCount === 2 && bodyBlocks.every((block) => block.type === 'paragraph')) {
+        let estimatedHeight = Math.max(0, bodyBlocks.length - 1) * paraGapPx;
+        for (const block of bodyBlocks) {
           if (estimatedHeight > chapterOpenerHeight) break;
           estimatedHeight += measurePara(block.raw, 0, block.raw.length, false);
         }
@@ -241,7 +300,7 @@ export function useBookPagination(
         usedHeight = 0;
       };
 
-      for (const block of chBlocks) {
+      for (const block of bodyBlocks) {
         // 轻小说式独立插图页：独占一页（无页眉页码），前后自动分页
         if (block.type === 'image' && block.fullPage && !grid.isFold) {
           openPage(chId, ch.title, ch.tags, ch.kind, false);
