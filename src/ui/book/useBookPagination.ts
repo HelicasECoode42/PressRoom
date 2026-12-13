@@ -103,7 +103,7 @@ export function useBookPagination(
     const titleFontClass = getFontCssClass(r.chapterTitle.fontId, allFonts);
     const numberFontClass = getFontCssClass(r.chapterNum.fontId, allFonts);
     const authorFontClass = getFontCssClass(r.chapterAuthor.fontId, allFonts);
-    const openerDetails = { standard: 0, 'route-modern': 14, 'editorial-sans': 10.5, 'dual-column': 11, 'ao3-classic': 9 };
+    const openerDetails = { standard: 0, 'route-modern': 14, 'editorial-sans': 10.5, 'dual-column': 11, 'ao3-classic': 0 };
 
     stage.style.width = `${colW}px`;
 
@@ -206,7 +206,7 @@ export function useBookPagination(
           const blk = chBlocks[bodyStartIndex];
           let blkH = 0;
           if (blk.title === 'AO3-META') {
-            const metaPx = Math.max(7, +(quotePxFull * 0.88).toFixed(2));
+            const metaPx = Math.max(7, +(quotePxFull * 0.86).toFixed(2));
             const rowsHtml = blk.raw
               .split(/\r?\n/)
               .map((line) => line.trim())
@@ -214,21 +214,21 @@ export function useBookPagination(
               .map((line) => {
                 const idx = line.indexOf(':');
                 if (idx > 0) {
-                  return `<div style="font-weight:700;white-space:nowrap">${escapeHtml(line.slice(0, idx + 1))}</div><div style="min-width:0;overflow-wrap:anywhere">${escapeHtml(line.slice(idx + 1).trim())}</div>`;
+                  return `<div style="white-space:nowrap">${escapeHtml(line.slice(0, idx + 1))}</div><div style="min-width:0;overflow-wrap:anywhere">${escapeHtml(line.slice(idx + 1).trim())}</div>`;
                 }
                 return `<div></div><div>${escapeHtml(line)}</div>`;
               })
               .join('');
             blkH = measureHtml(
-              `<div class="${quoteFontClassFull}" style="margin:2px 0 6px;padding:7px 9px;border:0.75px solid #666;font-size:${metaPx}px;line-height:1.45;display:grid;grid-template-columns:auto minmax(0,1fr);gap:3.5px 7px">${rowsHtml}</div>`,
+              `<div class="${quoteFontClassFull}" style="margin:2px 0 10px;padding:8px 10px;border:0.75px solid #ccc;font-size:${metaPx}px;line-height:1.5;display:grid;grid-template-columns:minmax(72px,26%) minmax(0,1fr);gap:4px 10px">${rowsHtml}</div>`,
             );
           } else {
             blkH = measureHtml(
-              `<div class="${quoteFontClassFull}" style="margin:4px 0 6px;font-size:${quotePxFull}px;line-height:1.55"><div style="font-weight:700;margin-bottom:2px">${escapeHtml(blk.title ?? '')}</div><div style="padding:2px 0.4em 2px 0.9em;border-left:1.5px solid #999;white-space:pre-wrap">${formatInlineCollapsed(blk.raw, quotePxFull)}</div></div>`,
+              `<div class="${quoteFontClassFull}" style="margin:6px 0 8px;font-size:${quotePxFull}px;line-height:1.6"><div style="padding-bottom:2px;margin-bottom:5px;border-bottom:0.75px solid #ccc">${escapeHtml(blk.title ?? '')}:</div><div style="padding-left:0.4em;white-space:pre-wrap">${formatInlineCollapsed(blk.raw, quotePxFull)}</div></div>`,
             );
           }
-          // 防止超长前言撑出首页面：能放进首页面才归入全宽前言，超出则退回正常流式分页
-          if (headerH + prefaceH + blkH > columnHeight - 16) break;
+          // 双栏模式下，AO3 标签盒 / Summary / Notes 绝不掉进窄双栏，全部归入全宽前言
+          if (colCount === 1 && headerH + prefaceH + blkH > columnHeight - 16) break;
           prefaceH += blkH;
           openerPrefaceItems.push({
             chapterId: chId,
@@ -271,10 +271,12 @@ export function useBookPagination(
           `<p class="prose-cn ${bodyFontClass}" style="font-size:${bodyPx}px;line-height:${book.style.typography.leadingRatio};text-indent:${continuation ? 0 : book.style.typography.firstLineIndentEm}em;font-weight:${r.body.fontWeight}">${formatInlineCollapsed(fullRaw, bodyPx, sliceStart, sliceEnd) || '&nbsp;'}</p>`,
         );
 
-      const chapterOpenerHeight = Math.max(lineHeight, bodyHeight - headerH - prefaceH);
+      const remainingAfterPreface = bodyHeight - headerH - prefaceH;
+      const prefaceFilledOpener = openerPrefaceItems.length > 0 && remainingAfterPreface < lineHeight * 2.5;
+      const chapterOpenerHeight = prefaceFilledOpener ? bodyHeight : Math.max(lineHeight, remainingAfterPreface);
       const bodyBlocks = chBlocks.slice(bodyStartIndex);
       let columnLimit = chapterOpenerHeight;
-      if (colCount === 2 && bodyBlocks.every((block) => block.type === 'paragraph')) {
+      if (colCount === 2 && !prefaceFilledOpener && bodyBlocks.every((block) => block.type === 'paragraph')) {
         let estimatedHeight = Math.max(0, bodyBlocks.length - 1) * paraGapPx;
         for (const block of bodyBlocks) {
           if (estimatedHeight > chapterOpenerHeight) break;
@@ -287,7 +289,7 @@ export function useBookPagination(
 
       let columnIndex = 0;
       let usedHeight = 0;
-      let forceNewPageBeforeNext = false;
+      let forceNewPageBeforeNext = prefaceFilledOpener;
       const currentColumn = () => curPage!.columns[columnIndex];
       const advanceColumn = () => {
         if (columnIndex + 1 === colCount) {

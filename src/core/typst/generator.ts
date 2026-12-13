@@ -459,16 +459,13 @@ export function generateTypstSource(
       if (style.templateId === 'dual-column') {
         return `  #v(4pt)\n  #align(center)[#stack(dir: ttb, spacing: 1.5pt, line(length: 24mm, stroke: 0.8pt + rgb("${style.typography.accentColor}")), line(length: 24mm, stroke: 0.45pt + rgb("${style.typography.accentColor}")))]`;
       }
-      if (style.templateId === 'ao3-classic') {
-        return `  #v(4pt)\n  #align(center)[#line(length: 36mm, stroke: 0.65pt + rgb("${style.typography.accentColor}"))]`;
-      }
       return '';
     })();
 
     const renderLetterBlock = (blk: ContentBlock): string[] => {
       const letterBody = renderInlineToTypst(blk.raw, { showFootnote: style.headerFooter.showFootnote }).replace(/\r?\n/g, ' \\\n  ');
       if (blk.title === 'AO3-META') {
-        const metaSizePt = Math.max(7, +(style.roles.quote.fontSizePt * 0.88).toFixed(1));
+        const metaSizePt = Math.max(7, +(style.roles.quote.fontSizePt * 0.86).toFixed(1));
         const rows = blk.raw
           .split(/\r?\n/)
           .map((line) => line.replace(/\s+([,;:.!?])/g, '$1').trim())
@@ -476,31 +473,40 @@ export function generateTypstSource(
           .map((line) => {
             const colonIdx = line.indexOf(':');
             if (colonIdx > 0) {
-              const k = escapeTypstText(line.slice(0, colonIdx + 1).trim());
+              const rawKey = line.slice(0, colonIdx + 1).trim();
+              const k = escapeTypstText(rawKey);
               const v = escapeTypstText(line.slice(colonIdx + 1).trim());
-              return `    text(weight: "bold")[${k}], [${v}],`;
+              const isWarning = /^archive warning:/i.test(rawKey);
+              const isLinkTag = !/^(language|stats):/i.test(rawKey);
+              const kCell = isWarning ? `text(weight: "bold")[${k}]` : `[${k}]`;
+              const vInner = isWarning ? `text(weight: "bold")[${v}]` : `[${v}]`;
+              const vCell = isLinkTag
+                ? `underline(stroke: (paint: luma(65%), thickness: 0.45pt, dash: (0.8pt, 1.4pt)), offset: 1.5pt)[#${vInner}]`
+                : vInner;
+              return `    ${kCell}, ${vCell},`;
             }
             return `    [], [${escapeTypstText(line)}],`;
           });
         return [
-          `#block(width: 100%, above: 2pt, below: 6pt, inset: (x: 9pt, y: 7pt), stroke: 0.6pt + luma(42%))[`,
-          `  #set par(first-line-indent: 0em, justify: false, leading: 0.45em)`,
-          `  #set text(font: ${quoteFontTuple}, size: ${metaSizePt}pt, fill: rgb("${style.roles.quote.color}"))`,
-          `  #grid(columns: (auto, 1fr), column-gutter: 7pt, row-gutter: 3.5pt, align: (left + top, left + top),`,
+          `#block(width: 100%, above: 2pt, below: 10pt, inset: (x: 10pt, y: 8pt), stroke: 0.6pt + luma(78%))[`,
+          `  #set par(first-line-indent: 0em, justify: false, leading: 0.5em)`,
+          `  #set text(font: ${quoteFontTuple}, size: ${metaSizePt}pt, fill: rgb("#2a2a2a"))`,
+          `  #grid(columns: (26%, 1fr), column-gutter: 10pt, row-gutter: 4pt, align: (left + top, left + top),`,
           ...rows,
           `  )`,
           `]`,
         ];
       }
       if (blk.title === 'Summary' || blk.title === 'Notes') {
-        const headingColor = style.templateId === 'ao3-classic' ? style.typography.accentColor : style.roles.quote.color;
         return [
-          `#block(width: 100%, above: 4pt, below: 6pt)[`,
+          `#block(width: 100%, above: 6pt, below: 8pt)[`,
           `  #set par(first-line-indent: 0em, justify: false)`,
-          `  #text(font: ${quoteFontTuple}, size: ${Math.max(7.5, +(style.roles.quote.fontSizePt * 0.92).toFixed(1))}pt, weight: "bold", fill: rgb("${headingColor}"))[${escapeTypstText(blk.title)}]`,
+          `  #text(font: ${quoteFontTuple}, size: ${+(style.roles.quote.fontSizePt * 1.04).toFixed(1)}pt, fill: rgb("#2a2a2a"))[${escapeTypstText(blk.title)}:]`,
           `  #v(2pt)`,
-          `  #block(width: 100%, inset: (left: 0.9em, right: 0.4em, y: 2pt), stroke: (left: 1.2pt + rgb("${headingColor}").lighten(45%)))[`,
-          `    #set par(first-line-indent: 0em, justify: ${style.roles.quote.align === 'justify' ? 'true' : 'false'}, leading: 0.55em)`,
+          `  #line(length: 100%, stroke: 0.55pt + luma(78%))`,
+          `  #v(4pt)`,
+          `  #pad(left: 0.4em)[`,
+          `    #set par(first-line-indent: 0em, justify: ${style.roles.quote.align === 'justify' ? 'true' : 'false'}, leading: 0.6em)`,
           `    #align(${quoteAlign})[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}")${formatTrackingArg(style.roles.quote.trackingEm)})[${letterBody}]]`,
           `  ]`,
           `]`,

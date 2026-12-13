@@ -651,7 +651,6 @@ export function BookSpreadCanvas({
       const isRoute = book.style.templateId === 'route-modern';
       const isEditorial = book.style.templateId === 'editorial-sans';
       const isDual = book.style.templateId === 'dual-column';
-      const isAo3 = book.style.templateId === 'ao3-classic';
       const chNumAlign = r.chapterNum.align === 'justify' ? 'left' : r.chapterNum.align;
       const chTitleAlign = r.chapterTitle.align === 'justify' ? 'left' : r.chapterTitle.align;
       const chAuthorAlign = r.chapterAuthor.align === 'justify' ? 'left' : r.chapterAuthor.align;
@@ -752,15 +751,6 @@ export function BookSpreadCanvas({
                 borderTop: `1px solid ${book.style.typography.accentColor}66`,
                 borderBottom: `0.5px solid ${book.style.typography.accentColor}44`,
                 height: '3px',
-              }}
-            />
-          )}
-          {isAo3 && (
-            <div
-              className="mx-auto mt-2"
-              style={{
-                width: `${(36 * mm).toFixed(1)}px`,
-                borderTop: `0.8px solid ${book.style.typography.accentColor}`,
               }}
             />
           )}
@@ -882,7 +872,7 @@ export function BookSpreadCanvas({
       );
 
       if (item.type === 'letter' && item.title === 'AO3-META') {
-        const metaPx = Math.max(7, +(quotePx * 0.88).toFixed(2));
+        const metaPx = Math.max(7, +(quotePx * 0.86).toFixed(2));
         const rows = item.raw
           .split(/\r?\n/)
           .map((line) => line.replace(/\s+([,;:.!?])/g, '$1').trim())
@@ -894,25 +884,35 @@ export function BookSpreadCanvas({
             className={`group relative ${quoteFontClass}`}
             style={{
               marginTop: `${+(2 * 0.352778 * mm).toFixed(1)}px`,
-              marginBottom: `${+(6 * 0.352778 * mm).toFixed(1)}px`,
-              padding: `${+(7 * 0.352778 * mm).toFixed(1)}px ${+(9 * 0.352778 * mm).toFixed(1)}px`,
-              border: '0.75px solid #6b6b6b',
+              marginBottom: `${+(10 * 0.352778 * mm).toFixed(1)}px`,
+              padding: `${+(8 * 0.352778 * mm).toFixed(1)}px ${+(10 * 0.352778 * mm).toFixed(1)}px`,
+              border: '0.75px solid #cccccc',
               fontSize: `${metaPx}px`,
-              lineHeight: 1.45,
-              color: r.quote.color,
+              lineHeight: 1.5,
+              color: '#2a2a2a',
               display: 'grid',
-              gridTemplateColumns: 'auto minmax(0, 1fr)',
-              gap: `${+(3.5 * 0.352778 * mm).toFixed(1)}px ${+(7 * 0.352778 * mm).toFixed(1)}px`,
+              gridTemplateColumns: 'minmax(72px, 26%) minmax(0, 1fr)',
+              gap: `${+(4 * 0.352778 * mm).toFixed(1)}px ${+(10 * 0.352778 * mm).toFixed(1)}px`,
             }}
           >
             {deleteBtn}
             {rows.map((line, rIdx) => {
               const colonIdx = line.indexOf(':');
               if (colonIdx > 0) {
+                const label = line.slice(0, colonIdx + 1).trim();
+                const val = line.slice(colonIdx + 1).trim();
+                const isWarning = /^archive warning:/i.test(label);
+                const isLinkTag = !/^(language|stats):/i.test(label);
                 return (
                   <div key={rIdx} className="contents">
-                    <span className="font-bold whitespace-nowrap">{line.slice(0, colonIdx + 1).trim()}</span>
-                    <span className="min-w-0 break-words">{line.slice(colonIdx + 1).trim()}</span>
+                    <span className={`whitespace-nowrap ${isWarning ? 'font-bold' : ''}`}>{label}</span>
+                    <span className={`min-w-0 break-words ${isWarning ? 'font-bold' : ''}`}>
+                      {isLinkTag ? (
+                        <span style={{ borderBottom: '0.75px dotted #999999' }}>{val}</span>
+                      ) : (
+                        val
+                      )}
+                    </span>
                   </div>
                 );
               }
@@ -928,31 +928,35 @@ export function BookSpreadCanvas({
       }
 
       if (item.type === 'letter' && (item.title === 'Summary' || item.title === 'Notes')) {
-        const headingColor = book.style.templateId === 'ao3-classic' ? book.style.typography.accentColor : r.quote.color;
         return (
           <div
             key={item.blockId}
             data-bid={item.blockId}
             className={`group relative ${quoteFontClass}`}
             style={{
-              marginTop: `${+(4 * 0.352778 * mm).toFixed(1)}px`,
-              marginBottom: `${+(6 * 0.352778 * mm).toFixed(1)}px`,
+              marginTop: `${+(6 * 0.352778 * mm).toFixed(1)}px`,
+              marginBottom: `${+(8 * 0.352778 * mm).toFixed(1)}px`,
               color: r.quote.color,
               fontSize: `${quotePx}px`,
-              lineHeight: 1.55,
+              lineHeight: 1.6,
             }}
           >
             {deleteBtn}
             <div
-              className="font-bold mb-0.5"
-              style={{ fontSize: `${Math.max(7.5, +(quotePx * 0.92).toFixed(2))}px`, color: headingColor }}
+              className="font-en-serif"
+              style={{
+                fontSize: `${+(quotePx * 1.04).toFixed(2)}px`,
+                color: '#2a2a2a',
+                paddingBottom: '2px',
+                marginBottom: '5px',
+                borderBottom: '0.75px solid #cccccc',
+              }}
             >
-              {item.title}
+              {item.title}:
             </div>
             <div
               style={{
-                padding: '2px 0.4em 2px 0.9em',
-                borderLeft: `1.4px solid ${headingColor}77`,
+                paddingLeft: '0.4em',
                 textAlign: r.quote.align,
                 whiteSpace: 'pre-wrap',
               }}
