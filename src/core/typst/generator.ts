@@ -267,10 +267,10 @@ export function generateTypstSource(
   const frontBg = buildLayerBlock('underlay', true);
   const frontFg = buildLayerBlock('overlay', true);
 
-  // 场景转场符表达式
+  // 场景转场符表达式（纯空行时不额外再塞 v()，避免与外层 above+below 叠成 3 倍高度）
   const sceneBreakBody = (() => {
     const sym = style.typography.sceneBreakSymbol;
-    if (sym === '') return `v(${Math.max(4, style.typography.sceneBreakGapPt)}pt)`;
+    if (sym === '') return '';
     if (sym === '○') {
       return `align(center, circle(radius: 1.15mm, stroke: 0.65pt + rgb("${style.typography.accentColor}")))`;
     }
@@ -355,9 +355,9 @@ export function generateTypstSource(
     `)`,
     ``,
     typstColumns > 1 ? `#set columns(gutter: ${grid.isFold ? style.margins.insideMm + style.margins.outsideMm : 6}mm)` : '',
-    `#let scene-break() = block(above: ${style.typography.sceneBreakGapPt}pt, below: ${style.typography.sceneBreakGapPt}pt, sticky: false, width: 100%)[`,
-    `  #${sceneBreakBody}`,
-    `]`,
+    sceneBreakBody
+      ? `#let scene-break() = block(above: ${style.typography.sceneBreakGapPt}pt, below: ${style.typography.sceneBreakGapPt}pt, sticky: false, width: 100%)[\n  #${sceneBreakBody}\n]`
+      : `#let scene-break() = v(${+(style.typography.sceneBreakGapPt * 2).toFixed(1)}pt)`,
     ``,
   ];
 

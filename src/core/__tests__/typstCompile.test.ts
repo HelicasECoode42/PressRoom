@@ -41,7 +41,7 @@ describe('Typst WASM real PDF compilation', () => {
 
     const blocks: ContentBlock[] = [
       { id: 's1', type: 'section', number: '01', title: '起点', raw: '01 起点' },
-      { id: 'p1', type: 'paragraph', raw: '我==凌晨==才到家，**加粗**、*斜体*、~~删除线~~与脚注[^1]。' },
+      { id: 'p1', type: 'paragraph', raw: '我==凌晨==才到家，**加粗**、*斜体*、***加粗斜体***、==**高亮加粗**==、~~删除线~~与脚注[^1]。' },
       { id: 'sb1', type: 'scene-break', raw: '' },
       { id: 'l1', type: 'letter', raw: '见字如晤。\n一切安好。', signature: '友人', date: '秋日' },
       { id: 'pm1', type: 'poem', raw: '第一行诗\n第二行诗' },

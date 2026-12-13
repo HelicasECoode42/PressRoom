@@ -754,11 +754,17 @@ export function BookSpreadCanvas({
 
     if (item.type === 'scene-break') {
       const sym = book.style.typography.sceneBreakSymbol;
+      const removeSceneBreak = (ev: React.MouseEvent) => {
+        ev.stopPropagation();
+        const nextBlocks = (blocksMap[item.chapterId] ?? []).filter((b) => b.id !== item.blockId);
+        onUpdateChapterBlocks(item.chapterId, nextBlocks);
+        onToast('已移除此处场景转场（可用 Ctrl+Z 撤销）');
+      };
       return (
         <div
           key={item.blockId}
           onPointerDown={(e) => startGapDrag(e, 'break')}
-          className="v-gap-handle text-center"
+          className="v-gap-handle group text-center"
           style={{ padding: `${gapPx}px 0` }}
         >
           <div className="gap-bar absolute inset-x-0 top-0 border-t border-dashed border-sky-500/80 pointer-events-none" />
@@ -766,6 +772,17 @@ export function BookSpreadCanvas({
           <div className="gap-bar absolute right-0 top-1/2 -translate-y-1/2 text-[8px] font-mono text-sky-600 bg-white/95 px-1 rounded pointer-events-none">
             ↕ 转场 {effectiveBreakGap}pt
           </div>
+          {(mode === 'text' || mode === 'spacing') && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={removeSceneBreak}
+              title="移除此处场景转场"
+              className="absolute left-0 top-1/2 -translate-y-1/2 z-20 opacity-0 group-hover:opacity-100 focus:opacity-100 px-1.5 py-0.5 rounded bg-white/95 border border-stone-300 text-[9px] text-stone-600 hover:text-red-600 hover:border-red-300 shadow-2xs transition cursor-pointer"
+            >
+              × 移除转场
+            </button>
+          )}
           {sym === '' ? (
             <span className="inline-block opacity-40 text-[9px] font-mono text-sky-600">
               {showGuides || mode === 'spacing' ? '[ 纯空行转场 ]' : '\u00A0'}

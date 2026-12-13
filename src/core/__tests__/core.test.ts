@@ -322,5 +322,13 @@ describe('PressRoom L3 Core Domain', () => {
     expect(typ).toContain('M4 24C14 24 24 14 24 4');
     expect(typ).toContain('origin: center + horizon');
     expect(typ.indexOf('STA.01')).toBeLessThan(typ.indexOf('M4 24C14 24 24 14 24 4'));
+
+    // 纯空行转场只输出 2 倍留白（避免 block above+below + 内部 v 叠成 3 倍高度）
+    const blankBreakProject: BookProject = {
+      ...project,
+      style: { ...project.style, typography: { ...project.style.typography, sceneBreakSymbol: '', sceneBreakGapPt: 16 } },
+    };
+    const blankTyp = generateTypstSource(blankBreakProject, { 'ch-1': [{ id: 'sb', type: 'scene-break', raw: '' }] });
+    expect(blankTyp).toContain('#let scene-break() = v(32pt)');
   });
 });
