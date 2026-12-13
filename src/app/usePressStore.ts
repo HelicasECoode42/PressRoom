@@ -13,6 +13,7 @@ import type {
   CanvasEditMode,
   ChapterMeta,
   ContentBlock,
+  CoverMockupConfig,
   DecorationLayer,
   FontDescriptor,
   MissingFontNotice,
@@ -205,6 +206,7 @@ interface PressState {
   cleanupOrphanAssets: () => Promise<number>;
   toggleAnthology: (enabled: boolean) => void;
   updateBookMeta: (patch: Partial<BookProject['meta']>) => void;
+  updateBookCover: (patch: Partial<CoverMockupConfig>) => void;
   updateChapterMeta: (chapterId: string, patch: Partial<ChapterMeta>) => void;
   addChapter: () => Promise<string | null>;
   deleteChapter: (chapterId: string) => Promise<boolean>;
@@ -569,6 +571,16 @@ export const usePressStore = create<PressState>()(
             const referenced = new Set<string>();
             for (const owner of [...books, ...templates, ...s.books, ...s.trashedBooks, ...s.templates]) {
               for (const layer of owner.decorLayers ?? []) referenced.add(layer.assetId);
+              if ('cover' in owner && owner.cover) {
+                for (const cid of [
+                  owner.cover.frontAssetId,
+                  owner.cover.backAssetId,
+                  owner.cover.spineBgAssetId,
+                  owner.cover.fullSpreadAssetId,
+                ]) {
+                  if (cid) referenced.add(cid);
+                }
+              }
             }
             for (const row of chapters) {
               for (const block of row.blocks) if (block.assetId) referenced.add(block.assetId);
@@ -576,7 +588,7 @@ export const usePressStore = create<PressState>()(
             // An upload in another tab may be between saving the asset and attaching its layer.
             const gracePeriod = Date.now() - 60_000;
             const orphanIds = assets
-              .filter((asset) => asset.kind === 'image' && asset.createdAt < gracePeriod && !referenced.has(asset.id))
+              .filter((asset) => (asset.kind === 'image' || asset.kind === 'cover') && asset.createdAt < gracePeriod && !referenced.has(asset.id))
               .map((asset) => asset.id);
             await db.assets.bulkDelete(orphanIds);
             return orphanIds.length;
@@ -602,6 +614,25 @@ export const usePressStore = create<PressState>()(
           const b = d.books.find((x) => x.id === d.activeBookId);
           if (b) {
             Object.assign(b.meta, patch);
+            b.updatedAt = Date.now();
+          }
+        });
+        persistActiveBook();
+      },
+
+      updateBookCover: (patch) => {
+        set((d) => {
+          const b = d.books.find((x) => x.id === d.activeBookId);
+          if (b) {
+            const base: CoverMockupConfig = b.cover ?? {
+              mode: 'split',
+              bgColor: '#f4f1ea',
+              spineColor: '#292524',
+              zoom: 1,
+              offsetX: 0,
+              offsetY: 0,
+            };
+            b.cover = { ...base, ...patch };
             b.updatedAt = Date.now();
           }
         });

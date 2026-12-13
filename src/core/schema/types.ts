@@ -168,6 +168,19 @@ export interface BookSnapshot {
   decorLayers: DecorationLayer[];
 }
 
+export interface CoverMockupConfig {
+  mode: 'split' | 'full-spread';
+  frontAssetId?: string;
+  backAssetId?: string;
+  spineBgAssetId?: string;
+  fullSpreadAssetId?: string;
+  bgColor: string;
+  spineColor: string;
+  zoom: number;
+  offsetX: number;
+  offsetY: number;
+}
+
 export interface BookProject {
   id: string;
   schemaVersion: number;
@@ -187,6 +200,8 @@ export interface BookProject {
   style: BookStyle;
   decorLayers: DecorationLayer[];
   snapshots: BookSnapshot[];
+  /** 轻量封面/封底/背景导入与三视图预览配置（不做复杂封面排版） */
+  cover?: CoverMockupConfig;
   /** 软删除时间戳：进入回收站的书不再出现在书架，可恢复或彻底删除 */
   trashedAt?: number;
 }

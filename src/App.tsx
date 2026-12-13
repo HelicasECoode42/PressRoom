@@ -71,6 +71,7 @@ import { AuditPanel, type LocatedIssue } from './ui/AuditPanel';
 import { BINDING_META, evaluatePrintSpec } from './core/print/printSpec';
 import { PrintSpecCard } from './ui/PrintSpecCard';
 import { FoldSettingsPanel } from './ui/FoldSettingsPanel';
+import { CoverPreviewModal } from './ui/CoverPreviewModal';
 import { PdfProofDialog } from './ui/PdfProofDialog';
 import { ChapterDetails } from './ui/ChapterDetails';
 import { ConfirmDialog } from './ui/ConfirmDialog';
@@ -135,6 +136,7 @@ export default function App() {
   const [shelfOpen, setShelfOpen] = useState(false);
   const [vaultOpen, setVaultOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [coverOpen, setCoverOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(() => {
     try {
       return !localStorage.getItem('pressroom_onboarding_done');
@@ -1519,6 +1521,7 @@ export default function App() {
                       s.paper.paperWeightGsm = paperWeightGsm;
                     })
                   }
+                  onOpenCoverPreview={() => setCoverOpen(true)}
                 />
 
                 {!grid.isFold && (
@@ -2049,6 +2052,14 @@ export default function App() {
         open={guideOpen}
         onClose={() => setGuideOpen(false)}
         onOpenImport={() => setImportOpen(true)}
+      />
+      <CoverPreviewModal
+        open={coverOpen}
+        book={activeBook}
+        spec={printSpec}
+        onUpdateCover={(patch) => store.updateBookCover(patch)}
+        onClose={() => setCoverOpen(false)}
+        onNotify={notify}
       />
     </div>
   );

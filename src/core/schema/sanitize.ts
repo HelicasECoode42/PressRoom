@@ -4,6 +4,7 @@ import type {
   BookStyle,
   ChapterMeta,
   ContentBlock,
+  CoverMockupConfig,
   DecorationLayer,
   FontDescriptor,
   PageMasterClass,
@@ -349,6 +350,23 @@ function sanitizeChapter(raw: unknown, key: string): ChapterMeta | null {
   };
 }
 
+function sanitizeCoverConfig(raw: unknown): CoverMockupConfig | undefined {
+  if (!isPlain(raw)) return undefined;
+  const optId = (v: unknown) => (typeof v === 'string' && SAFE_ID.test(v) ? v : undefined);
+  return {
+    mode: raw.mode === 'full-spread' ? 'full-spread' : 'split',
+    frontAssetId: optId(raw.frontAssetId),
+    backAssetId: optId(raw.backAssetId),
+    spineBgAssetId: optId(raw.spineBgAssetId),
+    fullSpreadAssetId: optId(raw.fullSpreadAssetId),
+    bgColor: safeColor(raw.bgColor, '#f4f1ea'),
+    spineColor: safeColor(raw.spineColor, '#292524'),
+    zoom: clampNumber(raw.zoom, 1, 0.5, 2.5),
+    offsetX: clampNumber(raw.offsetX, 0, -50, 50),
+    offsetY: clampNumber(raw.offsetY, 0, -50, 50),
+  };
+}
+
 export function sanitizeProject(raw: unknown): BookProject | null {
   if (!isPlain(raw)) return null;
   const id = typeof raw.id === 'string' && SAFE_ID.test(raw.id) ? raw.id : '';
@@ -390,6 +408,7 @@ export function sanitizeProject(raw: unknown): BookProject | null {
     style: sanitizeStyle(raw.style),
     decorLayers: sanitizeDecorLayers(raw.decorLayers),
     snapshots: [],
+    ...(raw.cover ? { cover: sanitizeCoverConfig(raw.cover) } : {}),
     ...(typeof raw.trashedAt === 'number' ? { trashedAt: raw.trashedAt } : {}),
   };
 }
