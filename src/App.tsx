@@ -1871,24 +1871,45 @@ export default function App() {
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <span className="text-[11px] text-stone-500 block mb-0.5">左页（偶页）</span>
-                      <input type="text" value={activeBook.style.headerFooter.headerEven} onChange={(e) => store.updateStyle((s) => { s.headerFooter.headerEven = e.target.value; })} className="w-full px-2 py-1 rounded border border-stone-200 bg-white" />
-                    </div>
-                    <div>
-                      <span className="text-[11px] text-stone-500 block mb-0.5">右页（留空随章名）</span>
                       <input
                         type="text"
-                        value={activeBook.style.headerFooter.headerOddCustom}
-                        placeholder="自动显示章名"
-                        onChange={(e) =>
-                          store.updateStyle((s) => {
-                            s.headerFooter.headerOddCustom = e.target.value;
-                            s.headerFooter.headerOddMode = e.target.value.trim() ? 'custom' : 'chapter-title';
-                          })
-                        }
+                        value={activeBook.style.headerFooter.headerEven}
+                        placeholder="留空则左页不显示"
+                        onChange={(e) => store.updateStyle((s) => { s.headerFooter.headerEven = e.target.value; })}
                         className="w-full px-2 py-1 rounded border border-stone-200 bg-white"
                       />
                     </div>
+                    <div>
+                      <span className="text-[11px] text-stone-500 block mb-0.5">右页（奇页）</span>
+                      <select
+                        aria-label="右页页眉模式"
+                        value={activeBook.style.headerFooter.headerOddMode}
+                        onChange={(e) =>
+                          store.updateStyle((s) => {
+                            s.headerFooter.headerOddMode = e.target.value as 'chapter-title' | 'custom' | 'none';
+                          })
+                        }
+                        className="w-full px-2 py-1 rounded border border-stone-200 bg-white"
+                      >
+                        <option value="chapter-title">自动显示章名</option>
+                        <option value="custom">自定义文字</option>
+                        <option value="none">留空不显示</option>
+                      </select>
+                    </div>
                   </div>
+                  {activeBook.style.headerFooter.headerOddMode === 'custom' && (
+                    <input
+                      type="text"
+                      value={activeBook.style.headerFooter.headerOddCustom}
+                      placeholder="输入右页页眉文字（留空不显示）"
+                      onChange={(e) =>
+                        store.updateStyle((s) => {
+                          s.headerFooter.headerOddCustom = e.target.value;
+                        })
+                      }
+                      className="w-full px-2 py-1 rounded border border-stone-200 bg-white"
+                    />
+                  )}
                   <div className="flex items-center justify-between">
                     <span className="text-stone-500">页眉底线</span>
                     <select value={activeBook.style.headerFooter.headerLineStyle} onChange={(e) => store.updateStyle((s) => { s.headerFooter.headerLineStyle = e.target.value as HeaderLineStyle; })} className="px-2 py-1 rounded border border-stone-200 bg-white">

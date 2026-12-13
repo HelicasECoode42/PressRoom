@@ -296,7 +296,12 @@ export function sanitizeStyle(raw: unknown, fallback: BookStyle = createStandard
     fallback.headerFooter.headerEven,
     200,
   );
-  merged.headerFooter.headerOddMode = merged.headerFooter.headerOddMode === 'custom' ? 'custom' : 'chapter-title';
+  merged.headerFooter.headerOddMode =
+    merged.headerFooter.headerOddMode === 'custom'
+      ? 'custom'
+      : merged.headerFooter.headerOddMode === 'none'
+        ? 'none'
+        : 'chapter-title';
   merged.headerFooter.headerOddCustom = safeText(merged.headerFooter.headerOddCustom, '', 200);
   merged.headerFooter.headerLineStyle = pickEnum(
     merged.headerFooter.headerLineStyle,

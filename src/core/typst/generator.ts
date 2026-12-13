@@ -334,13 +334,21 @@ export function generateTypstSource(
     `      set text(font: ${headerFontTuple}, size: ${style.roles.header.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.header.fontWeight)}", fill: rgb("${style.roles.header.color}")${formatTrackingArg(style.roles.header.trackingEm)})`,
     `      let prev-chs = query(selector(<ch-title>).before(here()))`,
     `      let cur-ch = if prev-chs.len() > 0 { prev-chs.last().value } else { "${escapeTypstString(meta.title)}" }`,
-    `      let odd-txt = ${style.headerFooter.headerOddMode === 'custom' && style.headerFooter.headerOddCustom ? `"${escapeTypstString(style.headerFooter.headerOddCustom)}"` : 'cur-ch'}`,
-    `      let even-txt = "${escapeTypstString(style.headerFooter.headerEven || meta.title)}"`,
+    `      let odd-txt = ${
+      style.headerFooter.headerOddMode === 'none'
+        ? '""'
+        : style.headerFooter.headerOddMode === 'custom'
+          ? `"${escapeTypstString(style.headerFooter.headerOddCustom)}"`
+          : 'cur-ch'
+    }`,
+    `      let even-txt = "${escapeTypstString(style.headerFooter.headerEven)}"`,
     `      let txt = if calc.odd(p) { odd-txt } else { even-txt }`,
-    `      block(width: 100%, below: 0pt)[`,
-    `        #align(if calc.odd(p) { right } else { left })[#txt]`,
-    headerLineExpr ? `        ${headerLineExpr}` : '',
-    `      ]`,
+    `      if txt.trim() != "" {`,
+    `        block(width: 100%, below: 0pt)[`,
+    `          #align(if calc.odd(p) { right } else { left })[#txt]`,
+    headerLineExpr ? `          ${headerLineExpr}` : '',
+    `        ]`,
+    `      }`,
     `    }`,
     `  },`,
     `  footer: context {`,

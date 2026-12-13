@@ -148,7 +148,7 @@ export interface BookStyle {
   headerFooter: {
     showHeader: boolean;
     headerEven: string;
-    headerOddMode: 'chapter-title' | 'custom';
+    headerOddMode: 'chapter-title' | 'custom' | 'none';
     headerOddCustom: string;
     headerLineStyle: HeaderLineStyle;
     showPageNum: boolean;

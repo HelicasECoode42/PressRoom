@@ -568,10 +568,12 @@ export function BookSpreadCanvas({
     const headY = +((grid.bleedMm + Math.max(7, book.style.margins.topMm - 11)) * mm).toFixed(1);
     const footY = +((grid.bleedMm + Math.max(6, book.style.margins.bottomMm - 12)) * mm).toFixed(1);
     const headerText = isRight
-      ? book.style.headerFooter.headerOddMode === 'custom' && book.style.headerFooter.headerOddCustom
-        ? book.style.headerFooter.headerOddCustom
-        : pageObj.chapterTitle
-      : book.style.headerFooter.headerEven || book.meta.title;
+      ? book.style.headerFooter.headerOddMode === 'none'
+        ? ''
+        : book.style.headerFooter.headerOddMode === 'custom'
+          ? book.style.headerFooter.headerOddCustom
+          : pageObj.chapterTitle
+      : book.style.headerFooter.headerEven;
 
     const pNumAlign =
       book.style.headerFooter.pageNumPos === 'center'
@@ -1072,7 +1074,7 @@ export function BookSpreadCanvas({
     return (
       <>
         <div className="page-inner relative z-10 h-full">
-          {book.style.headerFooter.showHeader && !pageObj.isChapterStart && !pageObj.isIllustrationPage && (
+          {book.style.headerFooter.showHeader && !pageObj.isChapterStart && !pageObj.isIllustrationPage && headerText.trim().length > 0 && (
             <div
               className={`absolute ${headerFontClass} pb-1 truncate`}
               style={{
