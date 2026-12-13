@@ -137,6 +137,7 @@ export default function App() {
   const [vaultOpen, setVaultOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [coverOpen, setCoverOpen] = useState(false);
+  const [foldModalOpen, setFoldModalOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(() => {
     try {
       return !localStorage.getItem('pressroom_onboarding_done');
@@ -346,18 +347,21 @@ export default function App() {
     window.setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 2400);
   }, []);
 
-  // 模式 g 胶囊平滑联动
+  // 模式 g 胶囊平滑联动（必须依赖 hydrated，否则首次打开时 ref 为 null 导致默认选中的白色文字没有黑色胶囊背景）
   useLayoutEffect(() => {
+    if (!hydrated) return;
     const btn = tplGroupRef.current?.querySelector<HTMLElement>(`[data-tpl="${activeBook.style.templateId}"]`) ?? null;
     animateSharedPill(tplGroupRef.current, tplPillRef.current, btn, tplAnimRef.current, { animate: true, mobileMs: 380 });
-  }, [activeBook.style.templateId]);
+  }, [hydrated, activeBook.style.templateId]);
 
   useLayoutEffect(() => {
+    if (!hydrated) return;
     const btn = modeGroupRef.current?.querySelector<HTMLElement>(`[data-mode="${mode}"]`) ?? null;
     animateSharedPill(modeGroupRef.current, modePillRef.current, btn, modeAnimRef.current, { animate: true, mobileMs: 400 });
-  }, [mode]);
+  }, [hydrated, mode]);
 
   useLayoutEffect(() => {
+    if (!hydrated) return;
     const btn = tabGroupRef.current?.querySelector<HTMLElement>(`[data-tab="${inspTab}"]`) ?? null;
     animateSharedPill(tabGroupRef.current, tabPillRef.current, btn, tabAnimRef.current, { animate: true, mobileMs: 380 });
 
@@ -374,7 +378,7 @@ export default function App() {
         { duration: getMotionDuration(340, 'pointer'), easing: EASE_OUT },
       );
     }
-  }, [inspTab]);
+  }, [hydrated, inspTab]);
 
   // 左抽屉丝滑展开动画
   useLayoutEffect(() => {
@@ -1467,16 +1471,27 @@ export default function App() {
                     })}
                   </div>
 
-                  {/* 无料折页专属参数：等宽风琴折 / 包心三折页（97+100+100mm）与展开纸尺寸 */}
+                  {/* 无料折页紧凑入口：完整配置移至独立弹窗，不撑长右侧栏 */}
                   {activeBook.style.paper.size === 'fold' && (
-                    <FoldSettingsPanel
-                      style={activeBook.style}
-                      onUpdatePaper={(updater) =>
-                        store.updateStyle((s) => {
-                          updater(s.paper);
-                        })
-                      }
-                    />
+                    <div className="p-2 rounded-lg bg-amber-50/80 border border-amber-200 flex items-center justify-between gap-2 text-[11px]">
+                      <div className="min-w-0">
+                        <div className="font-medium text-amber-950 truncate">
+                          {activeBook.style.paper.foldKind === 'tri-roll'
+                            ? 'A4 包心三折页 (97/100/100mm)'
+                            : `等宽风琴 ${activeBook.style.paper.foldPanels ?? 3} 折`}
+                        </div>
+                        <div className="text-[10px] font-mono text-amber-800/80">
+                          {activeBook.style.paper.foldSheetMm?.width ?? 297}×{activeBook.style.paper.foldSheetMm?.height ?? 210}mm · 3mm外出血
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setFoldModalOpen(true)}
+                        className="shrink-0 px-2.5 py-1 rounded bg-stone-900 text-white hover:bg-stone-800 font-medium"
+                      >
+                        折页设置 →
+                      </button>
+                    </div>
                   )}
 
                   {/* 自定义开本尺寸 */}
@@ -2098,6 +2113,31 @@ export default function App() {
         onClose={() => setCoverOpen(false)}
         onNotify={notify}
       />
+      {foldModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-black/40 backdrop-blur-[1px]" onClick={() => setFoldModalOpen(false)} />
+          <div className="relative z-10 w-full max-w-md bg-white rounded-xl border border-stone-200 shadow-2xl p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-stone-900">同人无料折页配置</h2>
+              <button
+                type="button"
+                onClick={() => setFoldModalOpen(false)}
+                className="px-2 py-1 rounded hover:bg-stone-100 text-stone-500"
+              >
+                完成
+              </button>
+            </div>
+            <FoldSettingsPanel
+              style={activeBook.style}
+              onUpdatePaper={(updater) =>
+                store.updateStyle((s) => {
+                  updater(s.paper);
+                })
+              }
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

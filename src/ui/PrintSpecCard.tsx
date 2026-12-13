@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Ruler } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronRight, Ruler } from 'lucide-react';
 import {
   PAPER_TYPE_LABELS,
   PAPER_WEIGHT_OPTIONS,
   type PrintSpecSummary,
 } from '../core/print/printSpec';
 import type { BookStyle } from '../core/schema/types';
+import { EASE_OUT } from './motion';
 
 interface Props {
   paper: BookStyle['paper'];
@@ -41,11 +42,13 @@ export function PrintSpecCard({
         className="w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-stone-100/70 transition"
       >
         <div className="min-w-0 flex items-center gap-1.5">
-          {expanded ? (
-            <ChevronDown className="w-3.5 h-3.5 text-stone-400 shrink-0" />
-          ) : (
-            <ChevronRight className="w-3.5 h-3.5 text-stone-400 shrink-0" />
-          )}
+          <ChevronRight
+            className="w-3.5 h-3.5 text-stone-400 shrink-0 transition-transform duration-300"
+            style={{
+              transform: expanded ? 'rotate(90deg)' : 'rotate(0deg)',
+              transitionTimingFunction: EASE_OUT,
+            }}
+          />
           <Ruler className="w-3.5 h-3.5 text-stone-500 shrink-0" />
           <span className="font-medium text-stone-800 truncate">送印规格</span>
           <span className="font-mono text-[10px] text-stone-500 shrink-0">
@@ -85,8 +88,16 @@ export function PrintSpecCard({
         </div>
       )}
 
-      {/* 展开详情区 */}
-      {expanded && (
+      {/* 展开详情区：复用仓库 EASE_OUT 曲线做平滑网格高度与淡入过渡 */}
+      <div
+        className="grid transition-[grid-template-rows,opacity] duration-300"
+        style={{
+          gridTemplateRows: expanded ? '1fr' : '0fr',
+          opacity: expanded ? 1 : 0,
+          transitionTimingFunction: EASE_OUT,
+        }}
+      >
+        <div className="overflow-hidden">
         <div className="px-2.5 pb-2.5 pt-1 border-t border-stone-200/80 space-y-2">
           {!spec.isFold && (
             <div className="grid grid-cols-2 gap-1.5">
@@ -182,7 +193,8 @@ export function PrintSpecCard({
             </div>
           )}
         </div>
-      )}
+        </div>
+      </div>
 
       {/* 封面三视图入口始终常显，方便一键打开 */}
       {!spec.isFold && onOpenCoverPreview && (
