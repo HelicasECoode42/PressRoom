@@ -204,7 +204,7 @@ export function renderSpansSliceToHtml(
       html = `<mark style="background:#fef08a;color:inherit;padding:0 1px;border-radius:2px">${html}</mark>`;
     }
     if (span.style.bold) {
-      html = `<strong class="${opts.strongClass}" style="font-size:${opts.strongScaleEm}em;font-weight:${opts.strongWeight};color:${opts.strongColor}">${html}</strong>`;
+      html = `<strong class="${opts.strongClass}" style="font-size:${opts.strongScaleEm}em;line-height:1;font-weight:${opts.strongWeight};color:${opts.strongColor}">${html}</strong>`;
     }
     parts.push(html);
   }
