@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseInlineSpans, renderInlineSliceToHtml } from '../text/inlineMarkdown';
 import { renderInlineToTypst } from '../text/escaper';
+import { allowsColumnBreak } from '../text/lineBreak';
 
 const htmlOpts = {
   bodyPx: 12,
@@ -46,5 +47,13 @@ describe('inlineMarkdown shared tokenizer', () => {
     const raw = '计算 3 * 4 = 12，以及一个未闭合的 *星号';
     expect(renderInlineToTypst(raw)).toBe('计算 3 \\* 4 = 12，以及一个未闭合的 \\*星号');
     expect(renderInlineSliceToHtml(raw, 0, raw.length, htmlOpts)).not.toContain('<em>');
+  });
+
+  it('prevents column breaks from splitting markdown delimiters or multi-digit footnote markers', () => {
+    expect(allowsColumnBreak('文字**加粗**', 3, '*', '*')).toBe(false);
+    expect(allowsColumnBreak('文字==高亮==', 3, '=', '=')).toBe(false);
+    expect(allowsColumnBreak('文字~~删除~~', 3, '~', '~')).toBe(false);
+    expect(allowsColumnBreak('文字[^12]后文', 5, '1', '2')).toBe(false);
+    expect(allowsColumnBreak('文字[^12]后文', 7, ']', '后')).toBe(true);
   });
 });

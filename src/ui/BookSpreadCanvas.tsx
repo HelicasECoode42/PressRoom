@@ -17,6 +17,7 @@ import { safeColor } from '../core/schema/sanitize';
 import { useBookPagination, type PaginatedPage, type PaginationInfo } from './book/useBookPagination';
 import { keepParagraphDraft, recoverParagraphDraft } from './book/paragraphDraft';
 import { SAMPLE_FOOTNOTE } from '../core/text/escaper';
+import { renderInlineSliceToHtml } from '../core/text/inlineMarkdown';
 import { PageGuides } from './book/PageGuides';
 import { usePageTurn, type PageTurnSignal } from './book/usePageTurn';
 
@@ -97,38 +98,20 @@ export function BookSpreadCanvas({
   const effectiveBreakGap = liveDragBreakGap ?? book.style.typography.sceneBreakGapPt;
 
   const formatInlineCollapsed = useCallback(
-    (raw: string, bodyPx: number) => {
+    (fullRaw: string, bodyPx: number, sliceStart = 0, sliceEnd = fullRaw.length) => {
       const r = book.style.roles;
-      const fnMark = book.style.headerFooter.footnoteStyle === 'circled' ? '①' : '[1]';
-      const strongClass = getFontCssClass(r.bodyStrong.fontId, allFonts);
-      // 颜色来自样式/模板，只允许 #hex，避免把任意字符串拼进 style 属性
-      const strongColor = safeColor(r.bodyStrong.color, '#1c1b19');
-      const accentColor = safeColor(book.style.typography.accentColor, '#9a3412');
-      let html = escapeHtml(raw);
-      html = html.replace(/…{2,}|—{2,}/g, '<span style="white-space:nowrap">$&</span>');
-      html = html.replace(
-        /\*\*(.+?)\*\*/g,
-        `<strong class="${strongClass}" style="font-size:${r.bodyStrong.fontSizePt / r.body.fontSizePt}em;font-weight:${r.bodyStrong.fontWeight};color:${strongColor}">$1</strong>`,
-      );
-      html = html.replace(
-        /==(.+?)==/g,
-        '<mark style="background:#fef08a;color:inherit;padding:0 1px;border-radius:2px">$1</mark>',
-      );
-      html = html.replace(/~~(.+?)~~/g, '<del>$1</del>');
-      html = html.replace(/\*([^*\n]+?)\*/g, '<em>$1</em>');
-      const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
-      html = html.replace(
-        /\[\^(\d+)\]/g,
-        (_m, numStr: string) => {
-          if (!book.style.headerFooter.showFootnote) return '';
-          const n = Number(numStr);
-          const mark = book.style.headerFooter.footnoteStyle === 'circled'
-            ? (CIRCLED_NUMS[n - 1] ?? fnMark)
-            : `[${n}]`;
-          return `<sup style="font-size:${(bodyPx * 0.72).toFixed(1)}px;color:${accentColor}">${mark}</sup>`;
-        },
-      );
-      return html;
+      return renderInlineSliceToHtml(fullRaw, sliceStart, sliceEnd, {
+        bodyPx,
+        strongClass: getFontCssClass(r.bodyStrong.fontId, allFonts),
+        strongScaleEm: r.bodyStrong.fontSizePt / r.body.fontSizePt,
+        strongWeight: r.bodyStrong.fontWeight,
+        // 颜色来自样式/模板，只允许 #hex，避免把任意字符串拼进 style 属性
+        strongColor: safeColor(r.bodyStrong.color, '#1c1b19'),
+        accentColor: safeColor(book.style.typography.accentColor, '#9a3412'),
+        showFootnote: book.style.headerFooter.showFootnote,
+        footnoteStyle: book.style.headerFooter.footnoteStyle,
+        escapeHtml,
+      });
     },
     [allFonts, book.style.headerFooter.footnoteStyle, book.style.headerFooter.showFootnote, book.style.roles, book.style.typography.accentColor],
   );
@@ -955,21 +938,23 @@ export function BookSpreadCanvas({
           }}
           onBlur={(e) => {
             const editedText = e.currentTarget.innerText;
-            if (suppressBlurRef.current) return;
-            if (mode !== 'text') {
-              e.currentTarget.innerHTML = formatInlineCollapsed(item.raw, bodyPx);
-              return;
-            }
             const chBlocks = [...(blocksMap[item.chapterId] ?? [])];
             const bIdx = chBlocks.findIndex((b) => b.id === item.blockId);
-            if (bIdx < 0) {
-              e.currentTarget.innerHTML = formatInlineCollapsed(item.raw, bodyPx);
+            const fullRaw = bIdx >= 0 ? chBlocks[bIdx].raw : item.raw;
+            if (suppressBlurRef.current) return;
+            if (mode !== 'text' || bIdx < 0) {
+              e.currentTarget.innerHTML = formatInlineCollapsed(fullRaw, bodyPx, item.sliceStart, item.sliceEnd);
               return;
             }
             const blk = chBlocks[bIdx];
             const updated = blk.raw.slice(0, item.sliceStart) + editedText + blk.raw.slice(item.sliceEnd);
-            // 无论文字是否改动，失焦后都立即恢复行内加粗/脚注渲染，避免卡在原始 **...** 文本
-            e.currentTarget.innerHTML = formatInlineCollapsed(editedText, bodyPx);
+            // 无论文字是否改动，失焦后都基于整段上下文恢复行内样式，跨页加粗/斜体不断裂
+            e.currentTarget.innerHTML = formatInlineCollapsed(
+              updated,
+              bodyPx,
+              item.sliceStart,
+              item.sliceStart + editedText.length,
+            );
             if (updated === blk.raw) return;
             if (updated.trim() === '') chBlocks.splice(bIdx, 1);
             else chBlocks[bIdx] = { ...blk, raw: updated };
@@ -985,7 +970,14 @@ export function BookSpreadCanvas({
             textAlign: r.body.align,
             letterSpacing: r.body.trackingEm ? `${r.body.trackingEm}em` : undefined,
           }}
-          dangerouslySetInnerHTML={{ __html: formatInlineCollapsed(item.raw, bodyPx) }}
+          dangerouslySetInnerHTML={{
+            __html: formatInlineCollapsed(
+              (blocksMap[item.chapterId] ?? []).find((b) => b.id === item.blockId)?.raw ?? item.raw,
+              bodyPx,
+              item.sliceStart,
+              item.sliceEnd,
+            ),
+          }}
         />
       </div>
     );

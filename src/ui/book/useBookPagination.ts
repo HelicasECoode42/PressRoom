@@ -70,7 +70,7 @@ export function useBookPagination(
   mm: number,
   singlePage: boolean,
   measureRef: RefObject<HTMLDivElement | null>,
-  formatInlineCollapsed: (raw: string, bodyPx: number) => string,
+  formatInlineCollapsed: (raw: string, bodyPx: number, sliceStart?: number, sliceEnd?: number) => string,
   onPaginationComputed: (info: PaginationInfo) => void,
 ) {
   const [pages, setPages] = useState<PaginatedPage[]>([]);
@@ -205,9 +205,9 @@ export function useBookPagination(
       const footnoteSpace = chBlocks.some((block) => /\[\^\d+\]/.test(block.raw)) ? fnReservePx : 0;
       // Keep space for the footnote box even if its reference first appears in the right column.
       const bodyHeight = columnHeight - footnoteSpace;
-      const measurePara = (txt: string, continuation: boolean) =>
+      const measurePara = (fullRaw: string, sliceStart: number, sliceEnd: number, continuation: boolean) =>
         measureHtml(
-          `<p class="prose-cn ${bodyFontClass}" style="font-size:${bodyPx}px;line-height:${book.style.typography.leadingRatio};text-indent:${continuation ? 0 : book.style.typography.firstLineIndentEm}em;font-weight:${r.body.fontWeight}">${formatInlineCollapsed(txt, bodyPx) || '&nbsp;'}</p>`,
+          `<p class="prose-cn ${bodyFontClass}" style="font-size:${bodyPx}px;line-height:${book.style.typography.leadingRatio};text-indent:${continuation ? 0 : book.style.typography.firstLineIndentEm}em;font-weight:${r.body.fontWeight}">${formatInlineCollapsed(fullRaw, bodyPx, sliceStart, sliceEnd) || '&nbsp;'}</p>`,
         );
 
       const chapterOpenerHeight = bodyHeight - headerH;
@@ -216,7 +216,7 @@ export function useBookPagination(
         let estimatedHeight = Math.max(0, chBlocks.length - 1) * paraGapPx;
         for (const block of chBlocks) {
           if (estimatedHeight > chapterOpenerHeight) break;
-          estimatedHeight += measurePara(block.raw, false);
+          estimatedHeight += measurePara(block.raw, 0, block.raw.length, false);
         }
         if (estimatedHeight >= 2 * lineHeight && estimatedHeight <= chapterOpenerHeight) {
           columnLimit = Math.ceil(estimatedHeight / (2 * lineHeight)) * lineHeight + 0.1;
@@ -308,7 +308,7 @@ export function useBookPagination(
           const measureEnd = (end: number) => {
             const cached = heights.get(end);
             if (cached !== undefined) return cached;
-            const height = measurePara(raw.slice(offset, ends[end]), continuation);
+            const height = measurePara(raw, offset, ends[end], continuation);
             heights.set(end, height);
             return height;
           };

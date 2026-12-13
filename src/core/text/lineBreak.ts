@@ -21,6 +21,15 @@ export function allowsColumnBreak(text: string, offset: number, left: string, ri
     /[\p{Script=Han}（《【]/u.test(text.charAt(slash + 1)))) return false;
   if (after === '～' || after === '-' || after === '－' || (after === '—' && text[next + 1] !== '—')) return false;
   if ((left === '…' || left === '—') && right === left) return false;
-  const markerStart = text.lastIndexOf('[', offset - 1);
-  return markerStart < 0 || !text.startsWith('[^1]', markerStart) || offset >= markerStart + 4;
+  // 禁止把成对行内 Markdown 界定符（** / *** / == / ~~）从中间劈开
+  if ((left === '*' || left === '=' || left === '~') && right === left) return false;
+  // 禁止把任意 [^数字] 脚注标记从中间劈开
+  const markerStart = text.lastIndexOf('[^', offset - 1);
+  if (markerStart >= 0) {
+    const markerEnd = text.indexOf(']', markerStart + 2);
+    if (markerEnd > markerStart + 2 && /^\d+$/.test(text.slice(markerStart + 2, markerEnd)) && offset <= markerEnd) {
+      return false;
+    }
+  }
+  return true;
 }
