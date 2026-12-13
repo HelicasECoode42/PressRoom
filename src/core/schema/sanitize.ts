@@ -269,6 +269,7 @@ export function sanitizeStyle(raw: unknown, fallback: BookStyle = createStandard
     };
   }
   merged.paper.foldPanels = Math.round(clampNumber(merged.paper.foldPanels, 3, 2, 6));
+  merged.paper.foldKind = merged.paper.foldKind === 'tri-roll' ? 'tri-roll' : 'accordion';
 
   merged.margins.topMm = clampNumber(merged.margins.topMm, 20, 0, 120);
   merged.margins.bottomMm = clampNumber(merged.margins.bottomMm, 20, 0, 120);

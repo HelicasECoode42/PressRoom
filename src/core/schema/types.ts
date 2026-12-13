@@ -2,6 +2,7 @@ export type TemplateId = 'standard' | 'route-modern' | 'editorial-sans' | 'dual-
 export type CanvasEditMode = 'preview' | 'text' | 'spacing' | 'decor';
 export type BindingType = 'perfect' | 'smyth-sewn' | 'saddle-stitch' | 'exposed-spine';
 export type PaperSize = 'a5' | 'b6' | 'a6' | 'b5' | 'fold' | 'custom';
+export type FoldKind = 'accordion' | 'tri-roll';
 export type AlignMode = 'left' | 'center' | 'right' | 'justify';
 export type HeaderLineStyle = 'solid' | 'dashed' | 'double' | 'none';
 export type PageNumFormat = 'arabic' | 'dash' | 'pad' | 'cn';
@@ -108,6 +109,8 @@ export interface BookStyle {
     customMm?: { width: number; height: number };
     /** N 折页折数（2–6 折，仅 size === 'fold' 时生效） */
     foldPanels?: number;
+    /** 折页工艺：accordion = 等宽风琴折/对折；tri-roll = 包心三折页（卷折 97+100+100mm） */
+    foldKind?: FoldKind;
     /** N 折页展开总宽与高（默认 A4 横向 297×210mm） */
     foldSheetMm?: { width: number; height: number };
     /** 内页栏数（1 = 单栏，2 = 双栏轻刊） */

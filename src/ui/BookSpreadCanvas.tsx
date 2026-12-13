@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { calculateGridMetrics } from '../core/grid/gridCalculator';
+import { computeFoldSideLayout } from '../core/grid/foldLayout';
 import { pageViews } from '../core/grid/pageViews';
 import { matchesPageScope } from '../core/style/presets';
 import type {
@@ -1157,6 +1158,7 @@ export function BookSpreadCanvas({
   const pageR = showingToc ? null : (pages[bodyIdxL + 1] ?? null);
 
   const totalPhysicalPages = views.frontPages + pages.length;
+  const foldSide = grid.isFold ? computeFoldSideLayout(book.style, safeSpread) : null;
   const pageAspect = `${grid.sheetWidthMm} / ${grid.sheetHeightMm}`;
 
   useEffect(() => {
@@ -1182,32 +1184,36 @@ export function BookSpreadCanvas({
           ‹
         </button>
 
-        {grid.isFold ? (
-          /* N 折页展开视图（2–6 折连续展开面 + 折痕虚线 + 正反面切换） */
+        {grid.isFold && foldSide ? (
+          /* 同人无料折页展开视图（支持等宽风琴折 / 包心三折页 97+100+100mm + 正反折面标注） */
           <div
             ref={bookContainerRef}
             className="flex-1 grid book-spread rounded-[2px]"
             style={{
-              gridTemplateColumns: `${grid.bleedMm}fr repeat(${grid.foldPanels}, minmax(0, ${grid.trimWidthMm}fr)) ${grid.bleedMm}fr`,
+              gridTemplateColumns: `${grid.bleedMm}fr ${foldSide.panels.map((p) => `minmax(0, ${p.widthMm}fr)`).join(' ')} ${grid.bleedMm}fr`,
               background: book.style.paper.paperBgPreview,
             }}
           >
-            {Array.from({ length: grid.foldPanels }, (_, pIdx) => {
+            {foldSide.panels.map((panel, pIdx) => {
               const pg = pages[bodyIdxL + pIdx] ?? null;
               const isOddPanel = pIdx % 2 === 1;
+              const panelAspect = `${panel.widthMm} / ${grid.sheetHeightMm}`;
               return (
                 <div
                   key={pIdx}
                   className="page-sheet relative"
                   style={{
-                    aspectRatio: pageAspect,
+                    aspectRatio: panelAspect,
                     gridColumn: pIdx + 2,
                     background: book.style.paper.paperBgPreview,
                     boxShadow: isOddPanel ? 'inset 0 0 24px rgba(0,0,0,0.035)' : undefined,
                   }}
                 >
                   {renderBodyPage(pg, true)}
-                  {pIdx > 0 && <div aria-hidden="true" className="absolute inset-y-0 left-0 border-l border-dashed border-stone-400/50 pointer-events-none" />}
+                  {pIdx > 0 && <div aria-hidden="true" className="absolute inset-y-0 left-0 border-l border-dashed border-stone-400/60 pointer-events-none" />}
+                  <span className="absolute top-1 right-1 text-[8px] font-mono text-amber-900/80 bg-amber-50/90 border border-amber-200/70 px-1 py-0.5 rounded-xs pointer-events-none z-30">
+                    {panel.label} · {panel.widthMm}mm
+                  </span>
                   {pIdx > 0 && showGuides && (
                     <span className="absolute top-1 left-1 text-[8px] font-mono text-amber-700 bg-amber-50/95 px-1 rounded-xs pointer-events-none z-30">
                       折痕 {pIdx}
@@ -1285,8 +1291,8 @@ export function BookSpreadCanvas({
           ))}
         </div>
         <span className="font-mono text-stone-900">
-          {grid.isFold
-            ? `${grid.foldPanels} 折页 · 第 ${safeSpread + 1} 面（第 ${bodyIdxL + 1}–${Math.min(pages.length, bodyIdxL + grid.foldPanels)} 折）`
+          {grid.isFold && foldSide
+            ? `${foldSide.sideLabel} · 第 ${safeSpread + 1} 面`
             : showingToc
               ? singleBlank ? '第 2 页 · 留白' : !singlePage && views.frontPages === 2 ? '第 1–2 页 · 目录' : '第 1 页 · 目录'
               : `第 ${pageL?.pageNumber ?? '—'}${!singlePage && pageR ? '–' + pageR.pageNumber : ''} 页 · ${pageL?.chapterTitle ?? ''}`}

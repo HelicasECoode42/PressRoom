@@ -70,6 +70,7 @@ import { BookshelfDrawer } from './ui/BookshelfDrawer';
 import { AuditPanel, type LocatedIssue } from './ui/AuditPanel';
 import { BINDING_META, evaluatePrintSpec } from './core/print/printSpec';
 import { PrintSpecCard } from './ui/PrintSpecCard';
+import { FoldSettingsPanel } from './ui/FoldSettingsPanel';
 import { PdfProofDialog } from './ui/PdfProofDialog';
 import { ChapterDetails } from './ui/ChapterDetails';
 import { ConfirmDialog } from './ui/ConfirmDialog';
@@ -1433,95 +1434,16 @@ export default function App() {
                     })}
                   </div>
 
-                  {/* N 折页专属参数：折数 N（2–6 折）与展开纸尺寸 */}
+                  {/* 无料折页专属参数：等宽风琴折 / 包心三折页（97+100+100mm）与展开纸尺寸 */}
                   {activeBook.style.paper.size === 'fold' && (
-                    <div className="p-2.5 rounded-lg bg-amber-50/70 border border-amber-200 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-amber-900 font-medium">折数（N 折页）</span>
-                        <div className="flex items-center gap-1">
-                          {[2, 3, 4, 5, 6].map((n) => (
-                            <button
-                              key={n}
-                              onClick={() =>
-                                store.updateStyle((s) => {
-                                  s.paper.foldPanels = n;
-                                })
-                              }
-                              className={`w-6 h-6 rounded text-[11px] font-mono border transition ${
-                                (activeBook.style.paper.foldPanels ?? 3) === n
-                                  ? 'bg-stone-900 text-white border-stone-900 font-medium'
-                                  : 'bg-white border-amber-200 text-stone-700 hover:border-stone-500'
-                              }`}
-                            >
-                              {n}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="text-amber-900/80 shrink-0">展开纸张</span>
-                        <div className="flex items-center gap-1">
-                          <button
-                            onClick={() =>
-                              store.updateStyle((s) => {
-                                s.paper.foldSheetMm = { width: 297, height: 210 };
-                              })
-                            }
-                            className="px-1.5 py-0.5 rounded bg-white border border-amber-200 hover:border-stone-600"
-                          >
-                            A4横
-                          </button>
-                          <button
-                            onClick={() =>
-                              store.updateStyle((s) => {
-                                s.paper.foldSheetMm = { width: 420, height: 297 };
-                              })
-                            }
-                            className="px-1.5 py-0.5 rounded bg-white border border-amber-200 hover:border-stone-600"
-                          >
-                            A3横
-                          </button>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <label className="flex items-center gap-1 bg-white px-2 py-1 rounded border border-amber-200">
-                          <span className="text-stone-400">展开宽</span>
-                          <input
-                            type="number"
-                            min={120}
-                            max={600}
-                            value={activeBook.style.paper.foldSheetMm?.width ?? 297}
-                            onChange={(e) =>
-                              store.updateStyle((s) => {
-                                s.paper.foldSheetMm = {
-                                  width: Math.max(120, Number(e.target.value) || 297),
-                                  height: s.paper.foldSheetMm?.height ?? 210,
-                                };
-                              })
-                            }
-                            className="w-full min-w-0 font-mono text-right outline-none"
-                          />
-                        </label>
-                        <label className="flex items-center gap-1 bg-white px-2 py-1 rounded border border-amber-200">
-                          <span className="text-stone-400">纸高</span>
-                          <input
-                            type="number"
-                            min={90}
-                            max={420}
-                            value={activeBook.style.paper.foldSheetMm?.height ?? 210}
-                            onChange={(e) =>
-                              store.updateStyle((s) => {
-                                s.paper.foldSheetMm = {
-                                  width: s.paper.foldSheetMm?.width ?? 297,
-                                  height: Math.max(90, Number(e.target.value) || 210),
-                                };
-                              })
-                            }
-                            className="w-full min-w-0 font-mono text-right outline-none"
-                          />
-                        </label>
-                      </div>
-                    </div>
+                    <FoldSettingsPanel
+                      style={activeBook.style}
+                      onUpdatePaper={(updater) =>
+                        store.updateStyle((s) => {
+                          updater(s.paper);
+                        })
+                      }
+                    />
                   )}
 
                   {/* 自定义开本尺寸 */}

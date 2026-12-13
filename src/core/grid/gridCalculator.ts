@@ -64,7 +64,11 @@ export interface GridMetrics {
  */
 export function calculateGridMetrics(style: BookStyle): GridMetrics {
   const isFold = style.paper.size === 'fold';
-  const foldPanels = isFold ? Math.max(2, Math.min(6, style.paper.foldPanels ?? 3)) : 1;
+  const foldPanels = isFold
+    ? style.paper.foldKind === 'tri-roll'
+      ? 3
+      : Math.max(2, Math.min(6, style.paper.foldPanels ?? 3))
+    : 1;
   const columns: 1 | 2 = !isFold && style.paper.columns === 2 ? 2 : 1;
 
   let dim: { width: number; height: number };

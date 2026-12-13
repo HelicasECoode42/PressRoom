@@ -89,6 +89,7 @@ describe('Typst WASM real PDF compilation', () => {
 
     const foldStyle = structuredClone(templates[0].styleSnapshot);
     foldStyle.paper.size = 'fold';
+    foldStyle.paper.foldKind = 'tri-roll';
     foldStyle.paper.foldPanels = 3;
     foldStyle.paper.foldSheetMm = { width: 297, height: 210 };
     const foldProject: BookProject = {

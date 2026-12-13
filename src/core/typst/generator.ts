@@ -1,4 +1,5 @@
 import { calculateGridMetrics } from '../grid/gridCalculator';
+import { computeFoldSideLayout } from '../grid/foldLayout';
 import { chapterAuthor } from '../text/chapterAuthor';
 import { BUILTIN_FONTS } from '../style/presets';
 import type { BookProject, ContentBlock, DecorationLayer, PageScopeRule } from '../schema/types';
@@ -241,8 +242,28 @@ export function generateTypstSource(
     }`;
   };
 
+  // 折页模式在出血区内侧绘制折痕裁切刻度线（不落入成品文字区），包心三折页正反面自动镜像 97/100/100 <-> 100/100/97mm
+  const foldCreaseMarks = (() => {
+    if (!grid.isFold || bleed <= 0) return '';
+    const frontCreases = computeFoldSideLayout(style, 0).creaseOffsetsMm;
+    const backCreases = computeFoldSideLayout(style, 1).creaseOffsetsMm;
+    const drawTicks = (offsets: number[]) =>
+      offsets
+        .map((x) => {
+          const xMm = +(x + bleed).toFixed(2);
+          return `place(top + left, dx: ${xMm}mm, dy: 0mm, line(start: (0mm, 0mm), end: (0mm, ${(bleed * 0.75).toFixed(2)}mm), stroke: 0.35pt + luma(55%))); place(bottom + left, dx: ${xMm}mm, dy: 0mm, line(start: (0mm, 0mm), end: (0mm, -${(bleed * 0.75).toFixed(2)}mm), stroke: 0.35pt + luma(55%)))`;
+        })
+        .join('; ');
+    return `if calc.odd(p) { ${drawTicks(frontCreases)} } else { ${drawTicks(backCreases)} }`;
+  })();
+
   const bodyBg = buildLayerBlock('underlay', false);
-  const bodyFg = buildLayerBlock('overlay', false);
+  const bodyFgRaw = buildLayerBlock('overlay', false);
+  const bodyFg = foldCreaseMarks
+    ? bodyFgRaw === 'none'
+      ? `context { let p = here().page(); ${foldCreaseMarks} }`
+      : bodyFgRaw.replace(/\}\s*$/, `; ${foldCreaseMarks}\n    }`)
+    : bodyFgRaw;
   const frontBg = buildLayerBlock('underlay', true);
   const frontFg = buildLayerBlock('overlay', true);
 
