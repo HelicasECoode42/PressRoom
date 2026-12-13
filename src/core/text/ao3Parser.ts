@@ -53,7 +53,7 @@ function stripDangerousContainers(html: string): string {
 /** 将一段 HTML 内联内容安全转换为 PressRoom 支持的纯文本 + 行内 Markdown（**粗** / *斜* / ~~删~~） */
 export function htmlInlineToMarkdown(fragment: string): string {
   let out = fragment
-    .replace(/<\s*br\s*\/?>/gi, '\n')
+    .replace(/<\s*br\s*\/?>[ \t]*\r?\n?/gi, '\n')
     .replace(/<\s*(strong|b)\b[^>]*>([\s\S]*?)<\s*\/\s*\1\s*>/gi, (_, _tag, inner: string) => {
       const t = htmlInlineToMarkdown(inner).trim();
       return t ? `**${t}**` : '';
@@ -72,6 +72,7 @@ export function htmlInlineToMarkdown(fragment: string): string {
     .replace(/\r\n/g, '\n')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
 
@@ -79,8 +80,13 @@ export function htmlInlineToMarkdown(fragment: string): string {
 }
 
 function stripTagsPlain(fragment: string): string {
-  return decodeHtmlEntities(fragment.replace(/<[^>]+>/g, ' '))
+  return decodeHtmlEntities(
+    fragment
+      .replace(/<\s*(?:br|\/p|\/div|\/li|\/dt|\/dd)\b[^>]*\/?>/gi, ' ')
+      .replace(/<[^>]+>/g, ''),
+  )
     .replace(/\s+/g, ' ')
+    .replace(/\s+([,;:.!?])/g, '$1')
     .trim();
 }
 
@@ -236,7 +242,8 @@ export function parseHtmlToChapters(rawHtml: string, fallbackTitle: string): Par
       prefaceBlocks.push({
         id: `ao3-${++seqRef.n}`,
         type: 'letter',
-        raw: `Summary\n${summaryText}`,
+        title: 'Summary',
+        raw: summaryText,
       });
     }
     const notesText = extractAo3PrefaceSection(prefaceSlice, 'Notes');
@@ -244,7 +251,8 @@ export function parseHtmlToChapters(rawHtml: string, fallbackTitle: string): Par
       prefaceBlocks.push({
         id: `ao3-${++seqRef.n}`,
         type: 'letter',
-        raw: `Notes\n${notesText}`,
+        title: 'Notes',
+        raw: notesText,
       });
     }
 
@@ -296,7 +304,8 @@ export function parseHtmlToChapters(rawHtml: string, fallbackTitle: string): Par
           chapters[chapters.length - 1].blocks.push({
             id: `ao3-${++seqRef.n}`,
             type: 'letter',
-            raw: `Notes\n${noteText}`,
+            title: 'Notes',
+            raw: noteText,
           });
         }
       }

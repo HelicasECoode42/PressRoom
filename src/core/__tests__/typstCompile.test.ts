@@ -40,6 +40,9 @@ describe('Typst WASM real PDF compilation', () => {
     const templates = createBuiltinTemplates();
 
     const blocks: ContentBlock[] = [
+      { id: 'meta1', type: 'letter', title: 'AO3-META', raw: 'Rating: Teen And Up\nFandoms: BanG Dream!, Millsage\nStats: Words: 15,610' },
+      { id: 'sum1', type: 'letter', title: 'Summary', raw: '二十五岁生日的前一天，琴平凪坐上了车。\n再做几天恋人吧。' },
+      { id: 'note1', type: 'letter', title: 'Notes', raw: '提前祝凪小妹生日快乐。' },
       { id: 's1', type: 'section', number: '01', title: '起点', raw: '01 起点' },
       { id: 'p1', type: 'paragraph', raw: '我==凌晨==才到家，**加粗**、*斜体*、***加粗斜体***、==**高亮加粗**==、~~删除线~~与脚注[^1]。' },
       { id: 'sb1', type: 'scene-break', raw: '' },

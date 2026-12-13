@@ -48,7 +48,7 @@ describe('AO3 HTML parser', () => {
 
     const ch1 = doc.chapters[0];
     expect(ch1.title).toBe('Chapter 1: Station');
-    expect(ch1.blocks[0]).toMatchObject({ type: 'letter', raw: 'Summary\nA quiet evening after the rain.' });
+    expect(ch1.blocks[0]).toMatchObject({ type: 'letter', title: 'Summary', raw: 'A quiet evening after the rain.' });
     expect(ch1.blocks[1]).toMatchObject({
       type: 'paragraph',
       raw: 'She held the **umbrella** and whispered, *"Wait for me."*',
@@ -66,7 +66,7 @@ describe('AO3 HTML parser', () => {
     const ch2 = doc.chapters[1];
     expect(ch2.title).toBe('Chapter 2: Dawn');
     expect(ch2.blocks[0]).toMatchObject({ type: 'paragraph', raw: 'Morning light spilled across the desk.' });
-    expect(ch2.blocks[1]).toMatchObject({ type: 'letter', raw: 'Notes\nThank you for reading!' });
+    expect(ch2.blocks[1]).toMatchObject({ type: 'letter', title: 'Notes', raw: 'Thank you for reading!' });
   });
 
   it('parses real AO3 downloaded HTML (<dl class="tags">, <p>Summary</p>, <p>Notes</p>, <p>nbsp</p> scene breaks)', () => {
@@ -76,13 +76,15 @@ describe('AO3 HTML parser', () => {
         <div class="meta">
           <dl class="tags">
             <dt>Rating:</dt><dd><a href="#">Teen And Up Audiences</a></dd>
+            <dt>Fandoms:</dt><dd><a href="#">BanG Dream!</a>, <a href="#">Millsage</a></dd>
             <dt>Relationship:</dt><dd><a href="#">Hamasaki Mahoro/Kotohira Nagi</a></dd>
             <dt>Stats:</dt><dd>Published: 2026-12-06 Words: 15,610 Chapters: 1/1</dd>
           </dl>
           <h1>（凪茉凪） 后会有期</h1>
           <div class="byline">by <a href="#">mint_Meiko</a></div>
           <p>Summary</p>
-          <blockquote class="userstuff"><p>二十五岁生日的前一天。<br>再做几天恋人吧。</p></blockquote>
+          <blockquote class="userstuff"><p>二十五岁生日的前一天。<br>
+再做几天恋人吧。</p></blockquote>
           <p>Notes</p>
           <blockquote class="userstuff"><p>设定滨崎茉幌26岁。</p><p>旅行公路文。</p></blockquote>
         </div>
@@ -102,9 +104,10 @@ describe('AO3 HTML parser', () => {
     const blocks = doc.chapters[0].blocks;
     expect(blocks[0]).toMatchObject({ type: 'letter', title: 'AO3-META' });
     expect(blocks[0].raw).toContain('Rating: Teen And Up Audiences');
+    expect(blocks[0].raw).toContain('Fandoms: BanG Dream!, Millsage');
     expect(blocks[0].raw).toContain('Relationship: Hamasaki Mahoro/Kotohira Nagi');
-    expect(blocks[1]).toMatchObject({ type: 'letter', raw: 'Summary\n二十五岁生日的前一天。\n再做几天恋人吧。' });
-    expect(blocks[2]).toMatchObject({ type: 'letter', raw: 'Notes\n设定滨崎茉幌26岁。\n旅行公路文。' });
+    expect(blocks[1]).toMatchObject({ type: 'letter', title: 'Summary', raw: '二十五岁生日的前一天。\n再做几天恋人吧。' });
+    expect(blocks[2]).toMatchObject({ type: 'letter', title: 'Notes', raw: '设定滨崎茉幌26岁。\n旅行公路文。' });
     expect(blocks[3]).toMatchObject({ type: 'paragraph', raw: '傻不傻啊。' });
     expect(blocks[4]).toMatchObject({ type: 'scene-break' });
     expect(blocks[5]).toMatchObject({ type: 'paragraph', raw: '两天前，东京街头。' });

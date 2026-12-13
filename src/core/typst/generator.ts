@@ -503,11 +503,40 @@ export function generateTypstSource(
       } else if (blk.type === 'letter') {
         const letterBody = renderInlineToTypst(blk.raw, { showFootnote: style.headerFooter.showFootnote }).replace(/\r?\n/g, ' \\\n  ');
         if (blk.title === 'AO3-META') {
-          const metaSizePt = Math.max(7.2, +(style.roles.quote.fontSizePt * 0.92).toFixed(1));
+          const metaSizePt = Math.max(7, +(style.roles.quote.fontSizePt * 0.88).toFixed(1));
+          const rows = blk.raw
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .map((line) => {
+              const colonIdx = line.indexOf(':');
+              if (colonIdx > 0) {
+                const k = escapeTypstText(line.slice(0, colonIdx + 1).trim());
+                const v = escapeTypstText(line.slice(colonIdx + 1).trim());
+                return `    text(weight: "bold")[${k}], [${v}],`;
+              }
+              return `    [], [${escapeTypstText(line)}],`;
+            });
           lines.push(
-            `#block(width: 100%, above: 4pt, below: 8pt, inset: (x: 10pt, y: 8pt), stroke: 0.6pt + luma(35%))[`,
-            `  #set par(first-line-indent: 0em, justify: false, leading: 0.55em)`,
-            `  #align(left)[#text(font: ${quoteFontTuple}, size: ${metaSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}"))[${letterBody}]]`,
+            `#block(width: 100%, above: 2pt, below: 6pt, inset: (x: 9pt, y: 7pt), stroke: 0.6pt + luma(42%))[`,
+            `  #set par(first-line-indent: 0em, justify: false, leading: 0.45em)`,
+            `  #set text(font: ${quoteFontTuple}, size: ${metaSizePt}pt, fill: rgb("${style.roles.quote.color}"))`,
+            `  #grid(columns: (auto, 1fr), column-gutter: 7pt, row-gutter: 3.5pt, align: (left + top, left + top),`,
+            ...rows,
+            `  )`,
+            `]`,
+          );
+        } else if (blk.title === 'Summary' || blk.title === 'Notes') {
+          const headingColor = style.templateId === 'ao3-classic' ? style.typography.accentColor : style.roles.quote.color;
+          lines.push(
+            `#block(width: 100%, above: 4pt, below: 6pt)[`,
+            `  #set par(first-line-indent: 0em, justify: false)`,
+            `  #text(font: ${quoteFontTuple}, size: ${Math.max(7.5, +(style.roles.quote.fontSizePt * 0.92).toFixed(1))}pt, weight: "bold", fill: rgb("${headingColor}"))[${escapeTypstText(blk.title)}]`,
+            `  #v(2pt)`,
+            `  #block(width: 100%, inset: (left: 0.9em, right: 0.4em, y: 2pt), stroke: (left: 1.2pt + rgb("${headingColor}").lighten(45%)))[`,
+            `    #set par(first-line-indent: 0em, justify: ${style.roles.quote.align === 'justify' ? 'true' : 'false'}, leading: 0.55em)`,
+            `    #align(${quoteAlign})[#text(font: ${quoteFontTuple}, size: ${style.roles.quote.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.quote.fontWeight)}", fill: rgb("${style.roles.quote.color}")${formatTrackingArg(style.roles.quote.trackingEm)})[${letterBody}]]`,
+            `  ]`,
             `]`,
           );
         } else if (style.templateId === 'ao3-classic') {

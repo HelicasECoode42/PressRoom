@@ -293,6 +293,29 @@ export function useBookPagination(
               const estImgH = Math.min(columnLimit * 0.45, +(colW * ((block.widthPercent ?? 80) / 100) * 0.62).toFixed(1));
               return estImgH + 24;
             }
+            if (block.type === 'letter' && block.title === 'AO3-META') {
+              const metaPx = Math.max(7, +(quotePx * 0.88).toFixed(2));
+              const rowsHtml = block.raw
+                .split(/\r?\n/)
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .map((line) => {
+                  const idx = line.indexOf(':');
+                  if (idx > 0) {
+                    return `<div style="font-weight:700;white-space:nowrap">${escapeHtml(line.slice(0, idx + 1))}</div><div>${escapeHtml(line.slice(idx + 1).trim())}</div>`;
+                  }
+                  return `<div></div><div>${escapeHtml(line)}</div>`;
+                })
+                .join('');
+              return measureHtml(
+                `<div class="${quoteFontClass}" style="margin:2px 0 6px;padding:7px 9px;border:0.75px solid #666;font-size:${metaPx}px;line-height:1.45;display:grid;grid-template-columns:auto 1fr;gap:3.5px 7px">${rowsHtml}</div>`,
+              );
+            }
+            if (block.type === 'letter' && (block.title === 'Summary' || block.title === 'Notes')) {
+              return measureHtml(
+                `<div class="${quoteFontClass}" style="margin:4px 0 6px;font-size:${quotePx}px;line-height:1.55"><div style="font-weight:700;margin-bottom:2px">${escapeHtml(block.title)}</div><div style="padding:2px 0.4em 2px 0.9em;border-left:1.5px solid #999;white-space:pre-wrap">${formatInlineCollapsed(block.raw, quotePx)}</div></div>`,
+              );
+            }
             return measureHtml(
               `<div class="${quoteFontClass}" style="padding:${8 * 0.352778 * mm}px 1em ${8 * 0.352778 * mm}px 2em;font-size:${quotePx}px;line-height:${book.style.typography.leadingRatio};white-space:pre-wrap">${formatInlineCollapsed(block.raw, quotePx)}${block.signature ? `<div>${escapeHtml(block.signature)}</div>` : ''}${block.date ? `<div>${escapeHtml(block.date)}</div>` : ''}</div>`,
             );

@@ -85,6 +85,7 @@ export function BookSpreadCanvas({
   const [liveDragParaGap, setLiveDragParaGap] = useState<number | null>(null);
   const [liveDragBreakGap, setLiveDragBreakGap] = useState<number | null>(null);
   const [liveResizeBadge, setLiveResizeBadge] = useState<{ layerId: string; sizeMm: number } | null>(null);
+  const [liveImgResize, setLiveImgResize] = useState<{ blockId: string; widthPercent: number } | null>(null);
 
   const suppressBlurRef = useRef(false);
   const pendingFocusRef = useRef<{ chapterId: string; blockId: string; offset: number } | null>(null);
@@ -415,6 +416,50 @@ export function BookSpreadCanvas({
       handle.removeEventListener('pointercancel', onUp);
       setLiveResizeBadge(null);
       onUpdateDecorSize(layer.id, curMm);
+    };
+
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
+  };
+
+  // 复用「调装饰」角点拖拽缩放体验，60fps 直接调节插图占版心宽度（%）
+  const startIllustrationResize = (
+    e: React.PointerEvent<HTMLDivElement>,
+    chapterId: string,
+    blockId: string,
+    origPct: number,
+  ) => {
+    if (mode !== 'decor') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const handle = e.currentTarget;
+    const figEl = handle.closest('figure') as HTMLElement | null;
+    if (!figEl) return;
+    const containerW = Math.max(80, figEl.getBoundingClientRect().width);
+
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let curPct = origPct;
+
+    const onMove = (ev: PointerEvent) => {
+      const deltaPx = (ev.clientX - startX) * 0.75 + (ev.clientY - startY) * 0.35;
+      curPct = Math.max(25, Math.min(100, Math.round(origPct + (deltaPx / containerW) * 100)));
+      setLiveImgResize({ blockId, widthPercent: curPct });
+    };
+
+    const onUp = () => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
+      setLiveImgResize(null);
+      if (curPct !== origPct) {
+        const nextBlocks = (blocksMap[chapterId] ?? []).map((b) =>
+          b.id === blockId ? { ...b, widthPercent: curPct } : b,
+        );
+        onUpdateChapterBlocks(chapterId, nextBlocks);
+      }
     };
 
     handle.addEventListener('pointermove', onMove);
@@ -819,31 +864,100 @@ export function BookSpreadCanvas({
 
     if (item.type === 'letter' || item.type === 'poem') {
       const padY = +(8 * 0.352778 * mm).toFixed(1);
-      const isAo3Meta = item.type === 'letter' && item.title === 'AO3-META';
-      const isAo3Quote = item.type === 'letter' && !isAo3Meta && book.style.templateId === 'ao3-classic';
+      if (item.type === 'letter' && item.title === 'AO3-META') {
+        const metaPx = Math.max(7, +(quotePx * 0.88).toFixed(2));
+        const rows = item.raw
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+        return (
+          <div
+            key={item.blockId}
+            data-bid={item.blockId}
+            className={quoteFontClass}
+            style={{
+              marginTop: `${+(2 * 0.352778 * mm).toFixed(1)}px`,
+              marginBottom: `${+(6 * 0.352778 * mm).toFixed(1)}px`,
+              padding: `${+(7 * 0.352778 * mm).toFixed(1)}px ${+(9 * 0.352778 * mm).toFixed(1)}px`,
+              border: '0.75px solid #6b6b6b',
+              fontSize: `${metaPx}px`,
+              lineHeight: 1.45,
+              color: r.quote.color,
+              display: 'grid',
+              gridTemplateColumns: 'auto 1fr',
+              gap: `${+(3.5 * 0.352778 * mm).toFixed(1)}px ${+(7 * 0.352778 * mm).toFixed(1)}px`,
+            }}
+          >
+            {rows.map((line, rIdx) => {
+              const colonIdx = line.indexOf(':');
+              if (colonIdx > 0) {
+                return (
+                  <div key={rIdx} className="contents">
+                    <span className="font-bold whitespace-nowrap">{line.slice(0, colonIdx + 1).trim()}</span>
+                    <span>{line.slice(colonIdx + 1).trim()}</span>
+                  </div>
+                );
+              }
+              return (
+                <div key={rIdx} className="contents">
+                  <span />
+                  <span>{line}</span>
+                </div>
+              );
+            })}
+          </div>
+        );
+      }
+
+      if (item.type === 'letter' && (item.title === 'Summary' || item.title === 'Notes')) {
+        const headingColor = book.style.templateId === 'ao3-classic' ? book.style.typography.accentColor : r.quote.color;
+        return (
+          <div
+            key={item.blockId}
+            data-bid={item.blockId}
+            className={quoteFontClass}
+            style={{
+              marginTop: `${+(4 * 0.352778 * mm).toFixed(1)}px`,
+              marginBottom: `${+(6 * 0.352778 * mm).toFixed(1)}px`,
+              color: r.quote.color,
+              fontSize: `${quotePx}px`,
+              lineHeight: 1.55,
+            }}
+          >
+            <div
+              className="font-bold mb-0.5"
+              style={{ fontSize: `${Math.max(7.5, +(quotePx * 0.92).toFixed(2))}px`, color: headingColor }}
+            >
+              {item.title}
+            </div>
+            <div
+              style={{
+                padding: '2px 0.4em 2px 0.9em',
+                borderLeft: `1.4px solid ${headingColor}77`,
+                textAlign: r.quote.align,
+                whiteSpace: 'pre-wrap',
+              }}
+              dangerouslySetInnerHTML={{ __html: formatInlineCollapsed(item.raw, quotePx) }}
+            />
+          </div>
+        );
+      }
+
+      const isAo3Quote = item.type === 'letter' && book.style.templateId === 'ao3-classic';
       return (
         <div
           key={item.blockId}
           data-bid={item.blockId}
           className={quoteFontClass}
           style={{
-            padding: isAo3Meta
-              ? `${padY}px 1em`
-              : item.type === 'poem'
-                ? `${padY}px 1.5em`
-                : isAo3Quote
-                  ? `${padY}px 0.8em ${padY}px 1.1em`
-                  : `${padY}px 1em ${padY}px 2em`,
-            marginTop: isAo3Meta ? `${+(4 * 0.352778 * mm).toFixed(1)}px` : undefined,
-            marginBottom: isAo3Meta ? `${+(8 * 0.352778 * mm).toFixed(1)}px` : undefined,
+            padding: item.type === 'poem' ? `${padY}px 1.5em` : isAo3Quote ? `${padY}px 0.8em ${padY}px 1.1em` : `${padY}px 1em ${padY}px 2em`,
             marginLeft: isAo3Quote ? '0.6em' : undefined,
-            border: isAo3Meta ? '0.75px solid #555555' : undefined,
             borderLeft: isAo3Quote ? `1.5px solid ${book.style.typography.accentColor}77` : undefined,
-            fontSize: `${isAo3Meta ? +(quotePx * 0.92).toFixed(2) : quotePx}px`,
-            lineHeight: isAo3Meta ? 1.55 : book.style.typography.leadingRatio,
+            fontSize: `${quotePx}px`,
+            lineHeight: book.style.typography.leadingRatio,
             color: r.quote.color,
             fontWeight: r.quote.fontWeight,
-            textAlign: isAo3Meta ? 'left' : item.type === 'poem' && r.quote.align === 'justify' ? 'left' : r.quote.align,
+            textAlign: item.type === 'poem' && r.quote.align === 'justify' ? 'left' : r.quote.align,
             letterSpacing: r.quote.trackingEm ? `${r.quote.trackingEm}em` : undefined,
             whiteSpace: 'pre-wrap',
           }}
@@ -857,7 +971,8 @@ export function BookSpreadCanvas({
 
     if (item.type === 'image') {
       const imgUrl = item.assetId ? decorUploadUrls[item.assetId] : undefined;
-      const widthPct = Math.max(15, Math.min(100, item.widthPercent ?? (item.fullPage ? 92 : 80)));
+      const baseWidthPct = Math.max(15, Math.min(100, item.widthPercent ?? (item.fullPage ? 92 : 80)));
+      const widthPct = liveImgResize?.blockId === item.blockId ? liveImgResize.widthPercent : baseWidthPct;
       const artistText = item.artist?.trim() ?? '';
       const artistDisplay = artistText ? (artistText.startsWith('@') ? artistText : `插图 / ${artistText}`) : '';
       const removeImage = (ev: React.MouseEvent) => {
@@ -895,27 +1010,48 @@ export function BookSpreadCanvas({
               </button>
             </div>
           )}
-          {imgUrl ? (
-            <img
-              src={imgUrl}
-              alt={item.caption ?? ''}
-              style={{
-                width: `${widthPct}%`,
-                maxHeight: item.fullPage ? '82%' : undefined,
-                objectFit: item.fullPage ? 'contain' : undefined,
-                height: 'auto',
-              }}
-            />
-          ) : (
-            <div
-              className={`border border-dashed border-stone-300 text-stone-400 text-center px-2 flex items-center justify-center ${
-                item.fullPage ? 'py-16' : 'py-4'
-              }`}
-              style={{ width: `${widthPct}%`, fontSize: `${footPx}px` }}
-            >
-              {item.caption || (item.fullPage ? '独立插图页占位' : '插图占位')}
-            </div>
-          )}
+          <div
+            className={`relative flex items-center justify-center ${
+              mode === 'decor' ? 'ring-1 ring-dashed ring-sky-400/80 rounded-xs' : ''
+            }`}
+            style={{ width: `${widthPct}%`, maxHeight: item.fullPage ? '82%' : undefined }}
+          >
+            {imgUrl ? (
+              <img
+                src={imgUrl}
+                alt={item.caption ?? ''}
+                className="w-full h-auto block select-none"
+                style={{
+                  maxHeight: item.fullPage ? '100%' : undefined,
+                  objectFit: item.fullPage ? 'contain' : undefined,
+                }}
+              />
+            ) : (
+              <div
+                className={`w-full border border-dashed border-stone-300 text-stone-400 text-center px-2 flex items-center justify-center ${
+                  item.fullPage ? 'py-16' : 'py-4'
+                }`}
+                style={{ fontSize: `${footPx}px` }}
+              >
+                {item.caption || (item.fullPage ? '独立插图页占位' : '插图占位')}
+              </div>
+            )}
+            {mode === 'decor' && (
+              <>
+                <div
+                  role="presentation"
+                  title="拖动角点缩放插图宽度"
+                  onPointerDown={(ev) => startIllustrationResize(ev, item.chapterId, item.blockId, baseWidthPct)}
+                  className="decor-resize-handle absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 rounded-full bg-white border-2 border-sky-600 shadow-sm cursor-nwse-resize z-30"
+                />
+                {liveImgResize?.blockId === item.blockId && (
+                  <span className="absolute -bottom-5 right-0 px-1.5 py-0.5 rounded bg-stone-900 text-white text-[9px] font-mono z-30 pointer-events-none">
+                    宽 {widthPct}%
+                  </span>
+                )}
+              </>
+            )}
+          </div>
           {item.caption && (
             <figcaption className={`${fnClass} mt-1.5 text-center`} style={{ fontSize: `${footPx}px`, color: r.footnote.color }}>
               {item.caption}
@@ -1357,9 +1493,14 @@ export function BookSpreadCanvas({
           <div
             ref={bookContainerRef}
             data-binding={book.style.paper.binding}
+            style={{
+              maxWidth: singlePage
+                ? `min(540px, calc((100dvh - 180px) * ${(grid.sheetWidthMm / grid.sheetHeightMm).toFixed(4)}))`
+                : `min(920px, calc((100dvh - 180px) * ${((2 * grid.sheetWidthMm) / grid.sheetHeightMm).toFixed(4)}))`,
+            }}
             className={
               singlePage
-                ? 'w-full max-w-[540px] book-spread rounded-[2px] single-mode'
+                ? 'w-full book-spread rounded-[2px] single-mode'
                 : 'flex-1 grid grid-cols-1 md:grid-cols-2 book-spread rounded-[2px]'
             }
           >
