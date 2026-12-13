@@ -129,7 +129,7 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
           <div>
             <h2 className="text-sm font-semibold">导入稿件（支持自动拆章与多篇合并）</h2>
             <p className="text-xs text-stone-500 mt-0.5">
-              支持 .md / .txt（自动兼容 GBK 与 UTF-8）/ .docx，或直接从 WPS / 石墨 / LOFTER 粘贴。
+              支持 .md / .txt / .docx，以及 AO3 官方 Download → .html / .epub（锁文同样免登录本地直导）。
             </p>
           </div>
           <button onClick={onClose} className="p-1 rounded hover:bg-stone-100 text-stone-500">
@@ -172,13 +172,13 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
             <span className="font-medium text-stone-800">当前支持的 Markdown：</span>
             块级 <code className="px-1 bg-white rounded border border-stone-200"># 章</code>{' '}
             <code className="px-1 bg-white rounded border border-stone-200">## 小节</code>{' '}
+            <code className="px-1 bg-white rounded border border-stone-200">&gt; 引用</code>{' '}
             <code className="px-1 bg-white rounded border border-stone-200">---</code>（转场）；
             行内 <code className="px-1 bg-white rounded border border-stone-200">**加粗**</code>{' '}
             <code className="px-1 bg-white rounded border border-stone-200">*斜体*</code>{' '}
             <code className="px-1 bg-white rounded border border-stone-200">==高亮==</code>{' '}
             <code className="px-1 bg-white rounded border border-stone-200">~~删除线~~</code>{' '}
             <code className="px-1 bg-white rounded border border-stone-200">[^1]</code>（脚注占位）。
-            其他语法（如引用块、表格、代码块、列表）暂按纯文本保留。
           </div>
           {tab === 'files' ? (
             <div
@@ -193,14 +193,14 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
               }`}
             >
               <FileText className="w-7 h-7 mx-auto text-stone-400" />
-              <div className="font-medium text-stone-800">把多个 .md / .txt / .docx 文件拖到这里</div>
-              <div className="text-stone-500">单文件内含「# 标题」或「第X章」会自动拆分成独立章节</div>
+              <div className="font-medium text-stone-800">把 .md / .txt / .docx / AO3 .html / .epub 拖到这里</div>
+              <div className="text-stone-500">AO3 作品页点右上角 Download → HTML 或 EPUB，即可保留多章节、摘要与斜体/加粗</div>
               <label className="inline-block px-4 py-1.5 rounded-md bg-stone-900 text-white font-medium cursor-pointer hover:bg-stone-800">
                 选择本地文件
                 <input
                   type="file"
                   multiple
-                  accept=".md,.markdown,.txt,.docx"
+                  accept=".md,.markdown,.txt,.docx,.html,.htm,.epub"
                   className="hidden"
                   onChange={(e) => {
                     if (e.target.files?.length) void handleFiles(e.target.files);

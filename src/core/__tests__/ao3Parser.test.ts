@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { parseHtmlToChapters } from '../text/ao3Parser';
+
+const SAMPLE_AO3_HTML = `<!DOCTYPE html>
+<html>
+<head><title>Rainy Tokyo - AuthorA</title><style>.hidden{display:none}</style></head>
+<body>
+  <div id="preface">
+    <h1>Rainy Tokyo</h1>
+    <div class="byline">by <a href="/users/AuthorA">AuthorA</a></div>
+    <div class="summary module">
+      <p>Summary</p>
+      <blockquote class="userstuff"><p>A quiet evening after the rain.</p></blockquote>
+    </div>
+  </div>
+  <div id="chapters" class="userstuff">
+    <div class="meta group">
+      <h2 class="heading">Chapter 1: Station</h2>
+    </div>
+    <div class="userstuff">
+      <h3 class="landmark heading">Chapter Text</h3>
+      <p>She held the <strong>umbrella</strong> and whispered, <em>"Wait for me."</em></p>
+      <hr />
+      <p>The train pulled away&mdash;leaving only <del>static</del> silence.</p>
+      <blockquote><p>Dear friend,<br/>See you tomorrow.</p></blockquote>
+    </div>
+    <div class="meta group">
+      <h2 class="heading">Chapter 2: Dawn</h2>
+    </div>
+    <div class="userstuff">
+      <p>Morning light spilled across the desk.</p>
+    </div>
+  </div>
+  <div id="afterword">
+    <div class="end notes">
+      <blockquote><p>Thank you for reading!</p></blockquote>
+    </div>
+  </div>
+</body>
+</html>`;
+
+describe('AO3 HTML parser', () => {
+  it('parses multi-chapter AO3 HTML export with summary, inline formatting, scene breaks, quotes, and end notes', () => {
+    const doc = parseHtmlToChapters(SAMPLE_AO3_HTML, 'fallback');
+    expect(doc.workTitle).toBe('Rainy Tokyo');
+    expect(doc.workAuthor).toBe('AuthorA');
+    expect(doc.chapters).toHaveLength(2);
+
+    const ch1 = doc.chapters[0];
+    expect(ch1.title).toBe('Chapter 1: Station');
+    expect(ch1.blocks[0]).toMatchObject({ type: 'letter', raw: 'Summary\nA quiet evening after the rain.' });
+    expect(ch1.blocks[1]).toMatchObject({
+      type: 'paragraph',
+      raw: 'She held the **umbrella** and whispered, *"Wait for me."*',
+    });
+    expect(ch1.blocks[2]).toMatchObject({ type: 'scene-break' });
+    expect(ch1.blocks[3]).toMatchObject({
+      type: 'paragraph',
+      raw: 'The train pulled away—leaving only ~~static~~ silence.',
+    });
+    expect(ch1.blocks[4]).toMatchObject({
+      type: 'letter',
+      raw: 'Dear friend,\nSee you tomorrow.',
+    });
+
+    const ch2 = doc.chapters[1];
+    expect(ch2.title).toBe('Chapter 2: Dawn');
+    expect(ch2.blocks[0]).toMatchObject({ type: 'paragraph', raw: 'Morning light spilled across the desk.' });
+    expect(ch2.blocks[1]).toMatchObject({ type: 'letter', raw: 'Notes\nThank you for reading!' });
+  });
+
+  it('strips script/style tags safely and handles single-chapter generic HTML', () => {
+    const html = `<html><body><script>alert(1)</script><h1>孤灯</h1><p>第一段正文。</p><p>---</p><p>第二段正文。</p></body></html>`;
+    const doc = parseHtmlToChapters(html, 'fallback');
+    expect(doc.chapters).toHaveLength(1);
+    expect(doc.chapters[0].title).toBe('孤灯');
+    expect(doc.chapters[0].blocks.map((b) => b.type)).toEqual(['paragraph', 'scene-break', 'paragraph']);
+    expect(doc.chapters[0].blocks[0].raw).toBe('第一段正文。');
+  });
+});
