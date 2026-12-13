@@ -11,31 +11,55 @@ const builtinFontFamilies = new Map<string, string>();
 const FONT_CACHE_NAME = 'pressroom-typst-fonts-v1';
 const FONT_FETCH_TIMEOUT_MS = 25_000;
 
+interface RemoteFontSource {
+  label: string;
+  /** 每项为一个字重/子字体的候选 URL 列表（优先同源 ./fonts/，失败自动回退 CDN） */
+  files: string[][];
+}
+
 /**
- * 内置开源字体的按需拉取源（每文件控制在 jsDelivr 20MB 限制内，拉取一次后永久离线缓存）。
- * 并在拉取后自动从 TTF/OTF name 表解析真实家族名传给 Typst，彻底避免家族名拼写不一致导致静默回退。
+ * 内置开源字体的按需拉取源：
+ * - 思源宋体 SC + 日系汉字补全（Noto Serif JP）托管于同源 ./fonts/，仅在导出 PDF 时懒加载并永久写入 Cache API；
+ * - 这样既不拖慢网页首屏，又避免国内第三方 CDN 超时，同时让「凪 / 咲 / 榊 / 雫」等日系汉字以同字重宋体无缝补齐。
  */
-const BUILTIN_REMOTE_FONTS: Record<string, { label: string; urls: string[] }> = {
+const BUILTIN_REMOTE_FONTS: Record<string, RemoteFontSource> = {
+  'source-han-serif-sc': {
+    label: '思源宋体 SC（含日系汉字补全）',
+    files: [
+      [
+        './fonts/NotoSerifSC-Regular.otf',
+        'https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@main/Serif/SubsetOTF/SC/NotoSerifSC-Regular.otf',
+      ],
+      [
+        './fonts/NotoSerifSC-Bold.otf',
+        'https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@main/Serif/SubsetOTF/SC/NotoSerifSC-Bold.otf',
+      ],
+      [
+        './fonts/NotoSerifJP-Regular.otf',
+        'https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@main/Serif/SubsetOTF/JP/NotoSerifJP-Regular.otf',
+      ],
+    ],
+  },
   'source-han-sans-sc': {
     label: '思源黑体 SC',
-    urls: [
-      'https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf',
-      'https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Bold.otf',
+    files: [
+      ['https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf'],
+      ['https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Bold.otf'],
     ],
   },
   'lxgw-wenkai': {
     label: '霞鹜文楷',
-    urls: [
-      'https://cdn.jsdelivr.net/gh/lxgw/LxgwWenKai@main/fonts/TTF/LXGWWenKai-Regular.ttf',
-      'https://cdn.jsdelivr.net/gh/lxgw/LxgwWenKai@main/fonts/TTF/LXGWWenKai-Medium.ttf',
+    files: [
+      ['https://cdn.jsdelivr.net/gh/lxgw/LxgwWenKai@main/fonts/TTF/LXGWWenKai-Regular.ttf'],
+      ['https://cdn.jsdelivr.net/gh/lxgw/LxgwWenKai@main/fonts/TTF/LXGWWenKai-Medium.ttf'],
     ],
   },
   'cormorant-garamond': {
     label: 'Cormorant Garamond',
-    urls: [
-      'https://cdn.jsdelivr.net/gh/CatharsisFonts/Cormorant@master/fonts/ttf/CormorantGaramond-Regular.ttf',
-      'https://cdn.jsdelivr.net/gh/CatharsisFonts/Cormorant@master/fonts/ttf/CormorantGaramond-Bold.ttf',
-      'https://cdn.jsdelivr.net/gh/CatharsisFonts/Cormorant@master/fonts/ttf/CormorantGaramond-Italic.ttf',
+    files: [
+      ['https://cdn.jsdelivr.net/gh/CatharsisFonts/Cormorant@master/fonts/ttf/CormorantGaramond-Regular.ttf'],
+      ['https://cdn.jsdelivr.net/gh/CatharsisFonts/Cormorant@master/fonts/ttf/CormorantGaramond-Bold.ttf'],
+      ['https://cdn.jsdelivr.net/gh/CatharsisFonts/Cormorant@master/fonts/ttf/CormorantGaramond-Italic.ttf'],
     ],
   },
 };
@@ -78,7 +102,8 @@ export async function ensureBuiltinFontsLoaded(
   fontIds: string[],
   onProgress?: (msg: string) => void,
 ): Promise<{ loadedFamilies: Record<string, string>; failedLabels: string[] }> {
-  const uniqueIds = Array.from(new Set(fontIds));
+  // 始终保底加载同源思源宋体 SC（含日系补字），确保任何字体缺字都有同字重宋体回退
+  const uniqueIds = Array.from(new Set(['source-han-serif-sc', ...fontIds]));
   const failedLabels: string[] = [];
   let addedNew = false;
 
@@ -89,28 +114,39 @@ export async function ensureBuiltinFontsLoaded(
     }
     const spec = BUILTIN_REMOTE_FONTS[id];
     if (!spec) continue;
-    const missingUrls = spec.urls.filter((u) => !builtinFontBuffers.has(u));
-    if (missingUrls.length === 0) continue;
+    const missingFiles = spec.files.filter((candidates) => !builtinFontBuffers.has(candidates[0]));
+    if (missingFiles.length === 0) continue;
 
-    onProgress?.(`正在缓存内置字体「${spec.label}」（仅首次需联网）…`);
+    onProgress?.(`正在加载内置字体「${spec.label}」（仅首次需缓存）…`);
     let anyFailed = false;
-    for (const url of missingUrls) {
-      try {
-        const res = await cachedFontFetch(url);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const arrayBuf = await res.arrayBuffer();
-        const buf = new Uint8Array(arrayBuf);
-        if (buf.byteLength < 1024) throw new Error('字体文件不完整');
-        builtinFontBuffers.set(url, buf);
+    for (const candidates of missingFiles) {
+      const cacheKey = candidates[0];
+      let loaded = false;
+      for (const url of candidates) {
         try {
-          builtinFontFamilies.set(id, readFontFamily(arrayBuf));
+          const res = await cachedFontFetch(url);
+          if (!res.ok) continue;
+          const arrayBuf = await res.arrayBuffer();
+          const buf = new Uint8Array(arrayBuf);
+          // 排除 Vite dev/404 返回的 HTML 错误页
+          if (buf.byteLength < 16_384 || (buf[0] === 0x3c && buf[1] === 0x21)) continue;
+          builtinFontBuffers.set(cacheKey, buf);
+          // 只用主字重（第一个文件）记录家族名，避免 JP 补字覆盖 SC 主家族名
+          if (cacheKey === spec.files[0][0]) {
+            try {
+              builtinFontFamilies.set(id, readFontFamily(arrayBuf));
+            } catch {
+              // 保持默认家族名映射
+            }
+          }
+          addedNew = true;
+          loaded = true;
+          break;
         } catch {
-          // 保持默认家族名映射
+          // 尝试下一个候选源
         }
-        addedNew = true;
-      } catch {
-        anyFailed = true;
       }
+      if (!loaded) anyFailed = true;
     }
     if (anyFailed) failedLabels.push(spec.label);
   }
@@ -146,9 +182,10 @@ async function getCompiler(onProgress?: (msg: string) => void): Promise<TypstCom
       import('@myriaddreamin/typst.ts/dist/esm/options.init.mjs'),
     ]);
     const compiler = createTypstCompiler();
-    // 必须同时加载 'text' 与 'cjk'（含 NotoSerifCJKsc-Regular.otf），并注入已缓存的内置多字重/黑体/楷体与用户本地字体
+    // 同源已提供思源宋体 SC + JP 补字时，不再拉取 typst.ts 缓慢的第三方 cjk 远程字体
+    const hasLocalCjk = builtinFontBuffers.has('./fonts/NotoSerifSC-Regular.otf');
     const fontLoader = loadFonts([...uploadedFontBuffers, ...builtinFontBuffers.values()], {
-      assets: ['text', 'cjk'],
+      assets: hasLocalCjk ? ['text'] : ['text', 'cjk'],
       fetcher: cachedFontFetch,
     });
     try {

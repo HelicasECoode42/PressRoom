@@ -7,15 +7,17 @@ import { escapeTypstText, renderInlineToTypst } from '../text/escaper';
 import { sanitizeDecorLayers, sanitizeStyle } from '../schema/sanitize';
 
 const CJK_FALLBACK_CHAIN = [
+  'Noto Serif SC',
   'Noto Serif CJK SC',
   'Source Han Serif SC',
-  'Noto Serif SC',
+  'Noto Serif JP',
+  'Noto Serif CJK JP',
   'Songti SC',
   'SimSun',
 ];
 
 const BUILTIN_FONT_ALIASES: Record<string, string[]> = {
-  'source-han-serif-sc': ['Source Han Serif SC', 'Noto Serif CJK SC'],
+  'source-han-serif-sc': ['Source Han Serif SC', 'Noto Serif SC', 'Noto Serif CJK SC', 'Noto Serif JP', 'Noto Serif CJK JP'],
   'source-han-sans-sc': ['Source Han Sans SC', 'Noto Sans CJK SC', 'Noto Sans SC'],
   'lxgw-wenkai': ['LXGW WenKai', 'LXGW WenKai Screen'],
   'zhuque-fangsong': ['Zhuque Fangsong', 'STFangsong', 'FangSong'],
