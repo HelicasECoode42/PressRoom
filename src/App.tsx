@@ -887,12 +887,36 @@ export default function App() {
       <header className="min-h-12 bg-white border-b border-stone-200 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 sticky top-0 z-40">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <button
+            data-tour="shelf"
             onClick={() => setShelfOpen(true)}
             className="px-2.5 py-1 rounded-md border border-stone-200 hover:bg-stone-100 text-xs font-medium flex items-center gap-1.5 shrink-0"
           >
             <BookOpen className="w-3.5 h-3.5" />
             <span>书架 ({books.length})</span>
           </button>
+
+          <div className="flex items-center gap-1 rounded-md border border-stone-200 bg-stone-50/80 p-0.5 text-xs shrink-0">
+            <button
+              data-tour="outline"
+              onClick={() => setLeftDrawer((d) => (d === 'outline' ? null : 'outline'))}
+              className={`px-2 py-0.5 rounded transition ${
+                leftDrawer === 'outline' ? 'bg-white text-stone-900 font-medium shadow-2xs' : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              目录
+            </button>
+            <button
+              onClick={() => setLeftDrawer((d) => (d === 'audit' ? null : 'audit'))}
+              className={`px-2 py-0.5 rounded transition flex items-center gap-1 ${
+                leftDrawer === 'audit' ? 'bg-white text-stone-900 font-medium shadow-2xs' : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              {(hasRedAudit || hasYellowAudit) && (
+                <span className={`w-1.5 h-1.5 rounded-full ${hasRedAudit ? 'bg-red-500' : 'bg-amber-500'}`} />
+              )}
+              <span>检查</span>
+            </button>
+          </div>
 
           <button
             onClick={() => void handleUndo()}
@@ -969,18 +993,12 @@ export default function App() {
           </span>
 
           <button
+            data-tour="import"
             onClick={() => setImportOpen(true)}
             className="px-2.5 py-1 rounded-md border border-stone-900 text-stone-900 hover:bg-stone-100 font-medium flex items-center gap-1"
           >
             <FileUp className="w-3.5 h-3.5" />
             <span>导入稿件</span>
-          </button>
-
-          <button
-            onClick={() => setLeftDrawer((d) => (d === 'outline' ? null : 'outline'))}
-            className={`px-2.5 py-1 rounded-md transition ${leftDrawer === 'outline' ? 'bg-stone-200 text-stone-900 font-medium' : 'hover:bg-stone-100 text-stone-600'}`}
-          >
-            目录
           </button>
 
           {!grid.isFold && (
@@ -998,16 +1016,6 @@ export default function App() {
           >
             <LayoutGrid className="w-3.5 h-3.5" />
             <span>出血框</span>
-          </button>
-
-          <button
-            onClick={() => setLeftDrawer((d) => (d === 'audit' ? null : 'audit'))}
-            className={`px-2.5 py-1 rounded-md border border-stone-200 hover:bg-stone-100 transition flex items-center gap-1.5 ${leftDrawer === 'audit' ? 'bg-stone-100' : 'bg-white'}`}
-          >
-            {(hasRedAudit || hasYellowAudit) && (
-              <span className={`w-2 h-2 rounded-full ${hasRedAudit ? 'bg-red-500' : 'bg-amber-500'}`} />
-            )}
-            <span>检查</span>
           </button>
 
           <button
@@ -1036,6 +1044,7 @@ export default function App() {
           </button>
 
           <button
+            data-tour="export"
             onClick={() => void handleExportPdf()}
             disabled={compilingPdf}
             title={compilingMsg || '生成并查看送印校样'}
@@ -1098,10 +1107,28 @@ export default function App() {
             ref={drawerRef}
             className="w-full lg:w-64 bg-white border-b lg:border-b-0 lg:border-r border-stone-200 p-4 flex flex-col gap-3 shrink-0 z-30"
           >
-            <div className="flex items-center justify-between pb-2 border-b border-stone-200">
-              <span className="text-xs font-semibold">
-                {leftDrawer === 'outline' ? '目录跳转（与页面类型色标联动）' : '实时印前与国标检查'}
-              </span>
+            <div className="flex items-center justify-between pb-2 border-b border-stone-200 gap-2">
+              <div className="flex items-center gap-1 rounded-md bg-stone-100 p-0.5 text-xs">
+                <button
+                  onClick={() => setLeftDrawer('outline')}
+                  className={`px-2.5 py-1 rounded transition ${
+                    leftDrawer === 'outline' ? 'bg-white text-stone-900 font-medium shadow-2xs' : 'text-stone-500 hover:text-stone-900'
+                  }`}
+                >
+                  目录与书名
+                </button>
+                <button
+                  onClick={() => setLeftDrawer('audit')}
+                  className={`px-2.5 py-1 rounded transition flex items-center gap-1 ${
+                    leftDrawer === 'audit' ? 'bg-white text-stone-900 font-medium shadow-2xs' : 'text-stone-500 hover:text-stone-900'
+                  }`}
+                >
+                  {(hasRedAudit || hasYellowAudit) && (
+                    <span className={`w-1.5 h-1.5 rounded-full ${hasRedAudit ? 'bg-red-500' : 'bg-amber-500'}`} />
+                  )}
+                  <span>印前检查</span>
+                </button>
+              </div>
               <button onClick={() => setLeftDrawer(null)} className="text-xs text-stone-500 hover:text-stone-900">
                 收起
               </button>
@@ -1315,6 +1342,7 @@ export default function App() {
           <div className="mb-4 flex flex-wrap items-center justify-center gap-2.5">
             <div
               ref={modeGroupRef}
+              data-tour="modes"
               role="tablist"
               aria-label="画布编辑模式"
               className="pill-group flex items-center gap-0.5 p-1 rounded-full bg-white border border-stone-200 shadow-xs text-xs"
@@ -1376,7 +1404,10 @@ export default function App() {
         </main>
 
         {/* 右侧全参数微调栏（4 Tab 共用滑动胶囊） */}
-        <aside className="w-full lg:w-[316px] bg-white border-t lg:border-t-0 lg:border-l border-stone-200 p-4 flex flex-col gap-3.5 shrink-0 overflow-y-auto overflow-x-hidden text-xs">
+        <aside
+          data-tour="inspector"
+          className="w-full lg:w-[316px] bg-white border-t lg:border-t-0 lg:border-l border-stone-200 p-4 flex flex-col gap-3.5 shrink-0 overflow-y-auto overflow-x-hidden text-xs"
+        >
           <div
             ref={tabGroupRef}
             role="tablist"

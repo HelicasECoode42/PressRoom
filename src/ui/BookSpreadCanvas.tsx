@@ -1175,12 +1175,12 @@ export function BookSpreadCanvas({
         style={{ position: 'fixed', left: '-99999px', top: 0, visibility: 'hidden', pointerEvents: 'none' }}
       />
 
-      <div className="w-full flex items-center justify-center gap-3">
+      <div className="w-full flex items-center justify-center gap-2.5">
         <button
           onClick={() => onSpreadChange(safeSpread - 1, 'pointer')}
           disabled={safeSpread <= 0}
           aria-label="向左翻页"
-          className="w-9 h-9 rounded-full border border-stone-200 bg-white text-stone-800 hover:bg-stone-100 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center shrink-0 transition-colors text-base"
+          className="w-8 h-8 rounded-full border border-stone-200/80 bg-white/75 text-stone-500 hover:bg-white hover:text-stone-900 disabled:opacity-25 disabled:cursor-not-allowed flex items-center justify-center shrink-0 transition-colors text-base"
         >
           ‹
         </button>
@@ -1271,34 +1271,34 @@ export function BookSpreadCanvas({
           onClick={() => onSpreadChange(safeSpread + 1, 'pointer')}
           disabled={safeSpread >= totalSpreads - 1}
           aria-label="向右翻页"
-          className="w-9 h-9 rounded-full border border-stone-200 bg-white text-stone-800 hover:bg-stone-100 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center shrink-0 transition-colors text-base"
+          className="w-8 h-8 rounded-full border border-stone-200/80 bg-white/75 text-stone-500 hover:bg-white hover:text-stone-900 disabled:opacity-25 disabled:cursor-not-allowed flex items-center justify-center shrink-0 transition-colors text-base"
         >
           ›
         </button>
       </div>
 
-      {/* 页码圆点与实时规格条 */}
-      <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-stone-500">
-        <div className="flex items-center gap-1.5">
-          {Array.from({ length: totalSpreads }, (_, i) => (
-            <button
-              key={i}
-              onClick={() => onSpreadChange(i, 'pointer')}
-              aria-label={`第 ${i + 1} 组视图`}
-              className={`h-2 rounded-full transition-all duration-200 ${
-                safeSpread === i ? 'w-5 bg-stone-900' : 'w-2 bg-stone-300 hover:bg-stone-400'
-              }`}
+      {/* 轻量翻页进度条与实时规格（去除密集圆点，降低视觉负担） */}
+      <div className="flex flex-wrap items-center justify-center gap-2.5 text-[11px] text-stone-500">
+        <div className="flex items-center gap-2">
+          <div className="w-24 h-1 rounded-full bg-stone-200/90 overflow-hidden" aria-hidden="true">
+            <div
+              className="h-full bg-stone-700 rounded-full transition-all duration-200"
+              style={{ width: `${totalSpreads > 1 ? ((safeSpread + 1) / totalSpreads) * 100 : 100}%` }}
             />
-          ))}
+          </div>
+          <span className="font-mono text-stone-600">
+            {safeSpread + 1} / {Math.max(1, totalSpreads)}
+          </span>
         </div>
-        <span className="font-mono text-stone-900">
+        <span className="text-stone-300">|</span>
+        <span className="font-mono text-stone-800">
           {grid.isFold && foldSide
             ? `${foldSide.sideLabel} · 第 ${safeSpread + 1} 面`
             : showingToc
               ? singleBlank ? '第 2 页 · 留白' : !singlePage && views.frontPages === 2 ? '第 1–2 页 · 目录' : '第 1 页 · 目录'
               : `第 ${pageL?.pageNumber ?? '—'}${!singlePage && pageR ? '–' + pageR.pageNumber : ''} 页 · ${pageL?.chapterTitle ?? ''}`}
         </span>
-        <span>·</span>
+        <span className="text-stone-300">·</span>
         <span>
           {grid.isFold
             ? `单折 ${grid.trimWidthMm}×${grid.trimHeightMm}mm`
