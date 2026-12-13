@@ -142,7 +142,11 @@ export default function App() {
   const [importOpen, setImportOpen] = useState(false);
   const [coverOpen, setCoverOpen] = useState(false);
   const [foldModalOpen, setFoldModalOpen] = useState(false);
-  const [illustrationTarget, setIllustrationTarget] = useState<{ chapterId: string; blockId?: string } | null>(null);
+  const [illustrationTarget, setIllustrationTarget] = useState<{
+    chapterId: string;
+    blockId?: string;
+    afterBlockId?: string;
+  } | null>(null);
   const [guideOpen, setGuideOpen] = useState(() => {
     try {
       return !localStorage.getItem('pressroom_onboarding_done');
@@ -661,7 +665,7 @@ export default function App() {
 
   const handleSubmitIllustration = async (draft: IllustrationDraft) => {
     if (!illustrationTarget) return;
-    const { chapterId, blockId } = illustrationTarget;
+    const { chapterId, blockId, afterBlockId } = illustrationTarget;
     let assetId = draft.assetId;
 
     if (draft.file) {
@@ -719,12 +723,19 @@ export default function App() {
       const idx = curBlocks.findIndex((b) => b.id === blockId);
       if (idx >= 0) curBlocks[idx] = nextBlock;
       else curBlocks.push(nextBlock);
+    } else if (afterBlockId) {
+      const idx = curBlocks.findIndex((b) => b.id === afterBlockId);
+      if (idx >= 0) curBlocks.splice(idx + 1, 0, nextBlock);
+      else curBlocks.push(nextBlock);
     } else if (draft.position === 'start') {
       curBlocks.unshift(nextBlock);
     } else {
       curBlocks.push(nextBlock);
     }
     store.setChapterBlocks(chapterId, curBlocks);
+    if (draft.file && draft.assetId && draft.assetId !== assetId) {
+      void store.cleanupOrphanAssets();
+    }
     notify(blockId ? '已更新插图设置' : draft.fullPage ? '已插入轻小说独立插图页' : '已插入文内插图');
   };
 
@@ -1427,6 +1438,74 @@ export default function App() {
                     anthology={activeBook.isAnthology}
                     onUpdate={(patch) => store.updateChapterMeta(activeChapter.id, patch)} />
                 )}
+
+                {activeChapter && (() => {
+                  const chBlocks = blocksMap[activeChapter.id] ?? [];
+                  const chImages = chBlocks.filter((b) => b.type === 'image');
+                  if (chImages.length === 0) return null;
+                  return (
+                    <div className="mt-2 rounded-lg border border-stone-200 bg-stone-50 p-2 space-y-1.5">
+                      <div className="text-[11px] font-medium text-stone-700">
+                        本章插图 ({chImages.length})
+                      </div>
+                      {chImages.map((imgBlk, i) => {
+                        const loc = blockLocations[imgBlk.id]?.[0];
+                        const thumb = imgBlk.assetId ? decorUploadUrls[imgBlk.assetId] : undefined;
+                        return (
+                          <div
+                            key={imgBlk.id}
+                            className="flex items-center gap-1.5 px-1.5 py-1 rounded bg-white border border-stone-200 text-[11px]"
+                          >
+                            {thumb ? (
+                              <img src={thumb} alt="" className="w-6 h-6 rounded object-cover shrink-0 border border-stone-200" />
+                            ) : (
+                              <span className="w-6 h-6 rounded bg-stone-100 flex items-center justify-center text-[10px] text-stone-400 shrink-0">图</span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (loc) goSpread(loc.spreadIndex, 'pointer');
+                              }}
+                              className="flex-1 min-w-0 text-left hover:text-stone-900"
+                              title="跳转到此插图所在页"
+                            >
+                              <div className="truncate font-medium text-stone-700">
+                                {imgBlk.caption || `插图 ${i + 1}`}
+                              </div>
+                              <div className="text-[10px] text-stone-400 truncate">
+                                {imgBlk.fullPage ? '独立页' : '文内'}
+                                {loc ? ` · p.${loc.pageNumber}` : ''}
+                                {imgBlk.artist ? ` · ${imgBlk.artist}` : ''}
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setIllustrationTarget({ chapterId: activeChapter.id, blockId: imgBlk.id })}
+                              className="px-1.5 py-0.5 rounded border border-stone-200 text-[10px] text-stone-600 hover:bg-stone-100 shrink-0"
+                            >
+                              改
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                store.setChapterBlocks(
+                                  activeChapter.id,
+                                  chBlocks.filter((b) => b.id !== imgBlk.id),
+                                );
+                                void store.cleanupOrphanAssets();
+                                notify('已移除插图（可用 Ctrl+Z 撤销）');
+                              }}
+                              title="移除插图"
+                              className="p-0.5 rounded text-stone-400 hover:text-red-600 shrink-0"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
             ) : (
               <AuditPanel
@@ -1519,6 +1598,9 @@ export default function App() {
             onUpdateDecorPos={(layerId, xPct, yPct) => store.updateDecorLayer(layerId, { xPct, yPct })}
             onUpdateDecorSize={(layerId, sizeMm) => store.updateDecorLayer(layerId, { sizeMm })}
             onEditIllustration={(chapterId, blockId) => setIllustrationTarget({ chapterId, blockId })}
+            onInsertIllustrationAfter={(chapterId, afterBlockId) =>
+              setIllustrationTarget({ chapterId, afterBlockId })
+            }
             onToast={notify}
           />
         </main>
@@ -2294,6 +2376,17 @@ export default function App() {
           illustrationTarget?.blockId
             ? (blocksMap[illustrationTarget.chapterId]?.find((b) => b.id === illustrationTarget.blockId) ?? null)
             : null
+        }
+        insertAnchorLabel={
+          illustrationTarget?.afterBlockId
+            ? (() => {
+                const blk = blocksMap[illustrationTarget.chapterId]?.find(
+                  (b) => b.id === illustrationTarget.afterBlockId,
+                );
+                const snippet = blk?.raw.trim().slice(0, 14) ?? '';
+                return snippet ? `紧接「${snippet}…」之后` : '当前所选段落之后';
+              })()
+            : undefined
         }
         previewUrl={
           illustrationTarget?.blockId

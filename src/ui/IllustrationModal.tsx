@@ -16,6 +16,7 @@ interface Props {
   open: boolean;
   chapterTitle: string;
   editingBlock?: ContentBlock | null;
+  insertAnchorLabel?: string;
   previewUrl?: string;
   onClose: () => void;
   onSubmit: (draft: IllustrationDraft) => Promise<void>;
@@ -25,6 +26,7 @@ export function IllustrationModal({
   open,
   chapterTitle,
   editingBlock,
+  insertAnchorLabel,
   previewUrl,
   onClose,
   onSubmit,
@@ -221,29 +223,36 @@ export function IllustrationModal({
           </div>
 
           {!editingBlock && (
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-stone-500">插入位置</span>
-              <div className="flex items-center gap-3">
-                <label className="flex items-center gap-1 cursor-pointer">
-                  <input
-                    type="radio"
-                    checked={position === 'start'}
-                    onChange={() => setPosition('start')}
-                    className="accent-stone-900"
-                  />
-                  <span>本章开头</span>
-                </label>
-                <label className="flex items-center gap-1 cursor-pointer">
-                  <input
-                    type="radio"
-                    checked={position === 'end'}
-                    onChange={() => setPosition('end')}
-                    className="accent-stone-900"
-                  />
-                  <span>本章末尾</span>
-                </label>
+            insertAnchorLabel ? (
+              <div className="px-2.5 py-1.5 rounded-md bg-stone-50 border border-stone-200 text-[11px] text-stone-600">
+                <span className="text-stone-400">插入位置：</span>
+                <span className="font-medium text-stone-800">{insertAnchorLabel}</span>
               </div>
-            </div>
+            ) : (
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-stone-500">插入位置</span>
+                <div className="flex items-center gap-3">
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="radio"
+                      checked={position === 'start'}
+                      onChange={() => setPosition('start')}
+                      className="accent-stone-900"
+                    />
+                    <span>本章开头</span>
+                  </label>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="radio"
+                      checked={position === 'end'}
+                      onChange={() => setPosition('end')}
+                      className="accent-stone-900"
+                    />
+                    <span>本章末尾</span>
+                  </label>
+                </div>
+              </div>
+            )
           )}
 
           {error && (

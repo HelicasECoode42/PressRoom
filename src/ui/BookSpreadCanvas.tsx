@@ -41,6 +41,7 @@ interface Props {
   onUpdateDecorPos: (layerId: string, xPct: number, yPct: number) => void;
   onUpdateDecorSize: (layerId: string, sizeMm: number) => void;
   onEditIllustration?: (chapterId: string, blockId: string) => void;
+  onInsertIllustrationAfter?: (chapterId: string, afterBlockId: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -72,6 +73,7 @@ export function BookSpreadCanvas({
   onUpdateDecorPos,
   onUpdateDecorSize,
   onEditIllustration,
+  onInsertIllustrationAfter,
   onToast,
 }: Props) {
   const spreadViewRef = useRef<HTMLDivElement | null>(null);
@@ -932,7 +934,21 @@ export function BookSpreadCanvas({
     }
 
     return (
-      <div key={`${item.blockId}-${item.sliceStart}`}>
+      <div key={`${item.blockId}-${item.sliceStart}`} className="group relative">
+        {mode === 'text' && onInsertIllustrationAfter && (
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onInsertIllustrationAfter(item.chapterId, item.blockId);
+            }}
+            title="在此段后插入插图或轻小说独立插图页"
+            className="absolute right-0 -bottom-2 z-20 opacity-0 group-hover:opacity-100 focus:opacity-100 px-1.5 py-0.5 rounded bg-white/95 border border-stone-300 text-[9px] text-stone-600 hover:text-stone-900 hover:border-stone-900 shadow-2xs transition cursor-pointer"
+          >
+            + 此段后插图
+          </button>
+        )}
         {showParaHandle && (
           <div
             onPointerDown={(e) => startGapDrag(e, 'para')}
