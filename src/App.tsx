@@ -68,6 +68,8 @@ import type { BlockLocation, PaginatedChapterStart } from './ui/book/useBookPagi
 import type { PageTurnSignal } from './ui/book/usePageTurn';
 import { BookshelfDrawer } from './ui/BookshelfDrawer';
 import { AuditPanel, type LocatedIssue } from './ui/AuditPanel';
+import { BINDING_META, evaluatePrintSpec } from './core/print/printSpec';
+import { PrintSpecCard } from './ui/PrintSpecCard';
 import { PdfProofDialog } from './ui/PdfProofDialog';
 import { ChapterDetails } from './ui/ChapterDetails';
 import { ConfirmDialog } from './ui/ConfirmDialog';
@@ -857,8 +859,20 @@ export default function App() {
   const hasUnsafeDecor = activeBook.decorLayers.some(
     (layer) => layer.visible && (layer.xPct < 5 || layer.xPct > 84 || layer.yPct < 5 || layer.yPct > 86),
   );
-  const hasRedAudit = grid.insideUnsafe || hasUnsafeDecor || locatedIssues.some((issue) => issue.severity === 'error');
-  const hasYellowAudit = locatedIssues.length > 0 || grid.outsideUnsafe || grid.lineDenseWarning;
+  const printSpec = useMemo(
+    () => evaluatePrintSpec(activeBook.style, totalPages),
+    [activeBook.style, totalPages],
+  );
+  const hasRedAudit =
+    grid.insideUnsafe ||
+    hasUnsafeDecor ||
+    printSpec.issues.some((issue) => issue.severity === 'error') ||
+    locatedIssues.some((issue) => issue.severity === 'error');
+  const hasYellowAudit =
+    locatedIssues.length > 0 ||
+    grid.outsideUnsafe ||
+    grid.lineDenseWarning ||
+    printSpec.issues.some((issue) => issue.severity === 'warning');
 
   if (!hydrated) {
     return <main className="grid min-h-screen place-items-center text-stone-600" role="status">正在打开本地书架…</main>;
@@ -1270,6 +1284,7 @@ export default function App() {
                 grid={grid}
                 insideMm={activeBook.style.margins.insideMm}
                 hasUnsafeDecor={hasUnsafeDecor}
+                printIssues={printSpec.issues}
                 locatedIssues={locatedIssues}
                 auditIssueKey={auditIssueKey}
                 selectedAuditIssue={selectedAuditIssue}
@@ -1553,19 +1568,36 @@ export default function App() {
                 </div>
 
                 {!grid.isFold && (
-                  <div className="flex items-center justify-between">
-                    <span className="text-stone-500">装订方式</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-stone-500 shrink-0">装订方式</span>
                     <select
                       value={activeBook.style.paper.binding}
                       onChange={(e) => handleChangeBinding(e.target.value as BindingType)}
-                      className="px-2 py-1 rounded border border-stone-200 bg-stone-50"
+                      className="min-w-0 flex-1 px-2 py-1 rounded border border-stone-200 bg-stone-50"
                     >
-                      <option value="perfect">胶装 (订口≥23mm · 铣背吃口)</option>
-                      <option value="smyth-sewn">锁线 (订口≥22mm · 平摊)</option>
-                      <option value="saddle-stitch">骑马钉 (订口≥19mm · 无内侧出血)</option>
+                      {(Object.keys(BINDING_META) as BindingType[]).map((bKey) => (
+                        <option key={bKey} value={bKey}>
+                          {BINDING_META[bKey].optionText}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 )}
+
+                <PrintSpecCard
+                  paper={activeBook.style.paper}
+                  spec={printSpec}
+                  onChangePaperType={(paperType) =>
+                    store.updateStyle((s) => {
+                      s.paper.paperType = paperType;
+                    })
+                  }
+                  onChangePaperWeight={(paperWeightGsm) =>
+                    store.updateStyle((s) => {
+                      s.paper.paperWeightGsm = paperWeightGsm;
+                    })
+                  }
+                />
 
                 {!grid.isFold && (
                   <div className="flex items-center justify-between">

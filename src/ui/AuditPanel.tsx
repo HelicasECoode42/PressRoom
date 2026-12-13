@@ -1,5 +1,6 @@
 import { Wand2 } from 'lucide-react';
 import type { CleanIssue } from '../core/text/textCleaner';
+import type { PrintSpecIssue } from '../core/print/printSpec';
 
 export type LocatedIssue = CleanIssue & {
   chapterId: string;
@@ -14,6 +15,7 @@ interface AuditPanelProps {
   grid: { insideUnsafe: boolean; outsideUnsafe: boolean; lineDenseWarning: boolean; minInsideMm: number; charsPerLine: number };
   insideMm: number;
   hasUnsafeDecor: boolean;
+  printIssues?: PrintSpecIssue[];
   locatedIssues: LocatedIssue[];
   auditIssueKey: (issue: LocatedIssue) => string;
   selectedAuditIssue: string | null;
@@ -28,7 +30,7 @@ interface AuditPanelProps {
 }
 
 export function AuditPanel({
-  grid, insideMm, hasUnsafeDecor, locatedIssues, auditIssueKey, selectedAuditIssue, auditIndex,
+  grid, insideMm, hasUnsafeDecor, printIssues = [], locatedIssues, auditIssueKey, selectedAuditIssue, auditIndex,
   batchFixCount, fixingPunctuation, handleJumpToIssue, handleBatchFix, handleQuickFixIssue,
   onOpenLayout, onOpenDecoration,
 }: AuditPanelProps) {
@@ -54,6 +56,22 @@ export function AuditPanel({
           <div className="mt-0.5 text-red-700/80">装饰物闯入成品安全区，点击切至调装饰模式微调。</div>
         </button>
       )}
+      {printIssues.map((iss) => (
+        <button
+          key={iss.code}
+          onClick={onOpenLayout}
+          className={`w-full text-left p-2.5 rounded-lg border transition ${
+            iss.severity === 'error'
+              ? 'border-red-200 bg-red-50 hover:bg-red-100/70 text-red-800'
+              : 'border-amber-200 bg-amber-50 hover:bg-amber-100/70 text-amber-900'
+          }`}
+        >
+          <div className="font-medium">
+            {iss.severity === 'error' ? '🔴' : '🟡'} 印厂规则 · {iss.title}
+          </div>
+          <div className="mt-0.5 opacity-85">{iss.detail}</div>
+        </button>
+      ))}
       {grid.outsideUnsafe && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-amber-900">外侧留白偏窄，裁切前请复核。</div>
       )}
