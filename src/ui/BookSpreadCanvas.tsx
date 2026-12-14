@@ -816,7 +816,7 @@ export function BookSpreadCanvas({
           key={item.blockId}
           onPointerDown={(e) => startGapDrag(e, 'break')}
           className="v-gap-handle group text-center"
-          style={{ padding: `${gapPx}px 0` }}
+          style={{ padding: `${gapPx}px 0`, fontSize: secTitlePx }}
         >
           <div className="gap-bar absolute inset-x-0 top-0 border-t border-dashed border-sky-500/80 pointer-events-none" />
           <div className="gap-bar absolute inset-x-0 bottom-0 border-b border-dashed border-sky-500/80 pointer-events-none" />
@@ -829,13 +829,13 @@ export function BookSpreadCanvas({
               onPointerDown={(e) => e.stopPropagation()}
               onClick={removeSceneBreak}
               title="移除此处场景转场"
-              className="absolute left-0 top-1/2 -translate-y-1/2 z-20 opacity-0 group-hover:opacity-100 focus:opacity-100 px-1.5 py-0.5 rounded bg-white/95 border border-stone-300 text-[9px] text-stone-600 hover:text-red-600 hover:border-red-300 shadow-2xs transition cursor-pointer"
+              className="pointer-events-auto absolute left-0 top-1/2 -translate-y-1/2 z-20 opacity-60 group-hover:opacity-100 focus:opacity-100 px-1.5 py-0.5 rounded bg-white/95 border border-stone-300 text-[9px] text-stone-600 hover:text-red-600 hover:border-red-300 shadow-2xs transition cursor-pointer"
             >
               × 移除转场
             </button>
           )}
           {sym === '' ? (
-            <span className="inline-block opacity-40 text-[9px] font-mono text-sky-600">
+            <span className="absolute inset-x-0 top-1/2 -translate-y-1/2 opacity-40 text-[9px] font-mono text-sky-600">
               {showGuides || mode === 'spacing' ? '[ 纯空行转场 ]' : '\u00A0'}
             </span>
           ) : sym === '—' ? (

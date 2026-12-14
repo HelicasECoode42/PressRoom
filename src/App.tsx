@@ -1910,7 +1910,24 @@ export default function App() {
             {inspTab === 'chrome' && (
               <div className="space-y-3.5">
                 <div className="p-2.5 rounded-lg bg-stone-50 border border-stone-200 space-y-2.5">
-                  <div className="font-medium">场景转场标识 &amp; 上下留白</div>
+                  <div className="font-medium">全书场景转场标识与留白</div>
+                  {activeBook.chapterOrder.flatMap((id) => {
+                    const blocks = blocksMap[id] ?? [];
+                    return blocks.map((block, i) => {
+                      if (block.type !== 'scene-break') return null;
+                      const loc = blockLocations[block.id]?.[0];
+                      if (loc?.spreadIndex !== spread) return null;
+                      return (
+                        <div key={block.id} className="flex items-center gap-2">
+                          <span className="truncate flex-1">第 {loc.pageNumber} 页 · {blocks[i - 1]?.raw.slice(-12) || '章首'} 后</span>
+                          <button className="shrink-0 underline" onClick={() => {
+                            store.setChapterBlocks(id, blocks.filter(b => b.id !== block.id));
+                            notify('已移除此处转场，可撤销');
+                          }}>移除此处转场</button>
+                        </div>
+                      );
+                    });
+                  })}
                   <div className="flex flex-wrap gap-1.5">
                     {['○', '●', '·  ·  ·', '◇', '✦', '—', ''].map((sym) => (
                       <button

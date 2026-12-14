@@ -340,6 +340,8 @@ export function useBookPagination(
           const quoteFontClass = getFontCssClass(r.quote.fontId, allFonts);
           const measureBlock = () => {
             if (block.type === 'scene-break') {
+              const symbol = book.style.typography.sceneBreakSymbol;
+              if (!symbol || symbol === '—') return 2 * gapPx + (symbol ? 0.75 : 0);
               return measureHtml(
                 `<div style="padding:${gapPx}px 0;text-align:center;font-size:${secTitlePx}px">${escapeHtml(book.style.typography.sceneBreakSymbol || ' ')}</div>`,
               );
