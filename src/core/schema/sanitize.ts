@@ -346,6 +346,7 @@ const chapterSchema = z.object({
   subtitle: z.string().max(400).optional(),
   author: z.string().max(200).optional(),
   useChapterByline: z.boolean().optional(),
+  hideTitle: z.boolean().optional(),
   tags: z.array(z.string().max(40)).max(20).catch([]),
   wordCount: z.number().catch(0),
 });

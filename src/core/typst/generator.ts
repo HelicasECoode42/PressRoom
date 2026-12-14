@@ -337,6 +337,8 @@ export function generateTypstSource(
     `      set text(font: ${headerFontTuple}, size: ${style.roles.header.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.header.fontWeight)}", fill: rgb("${style.roles.header.color}")${formatTrackingArg(style.roles.header.trackingEm)})`,
     `      let prev-chs = query(selector(<ch-title>).before(here()))`,
     `      let cur-ch = if prev-chs.len() > 0 { prev-chs.last().value } else { "${escapeTypstString(meta.title)}" }`,
+    `      let prev-hide = query(selector(<ch-hide-hdr>).before(here()))`,
+    `      let hide-hdr = if prev-hide.len() > 0 { prev-hide.last().value } else { false }`,
     `      let odd-txt = ${
       style.headerFooter.headerOddMode === 'none'
         ? '""'
@@ -345,7 +347,7 @@ export function generateTypstSource(
           : 'cur-ch'
     }`,
     `      let even-txt = "${escapeTypstString(style.headerFooter.headerEven)}"`,
-    `      let txt = if calc.odd(p) { odd-txt } else { even-txt }`,
+    `      let txt = if hide-hdr { "" } else if calc.odd(p) { odd-txt } else { even-txt }`,
     `      if txt.trim() != "" {`,
     `        block(width: 100%, below: 0pt)[`,
     `          #align(if calc.odd(p) { right } else { left })[#txt]`,
@@ -446,13 +448,15 @@ export function generateTypstSource(
 
     const effectiveChNum = project.meta.hideChapterNumber ? '' : (ch.number || '');
     const chNumEsc = escapeTypstText(effectiveChNum);
-    const chTitleEsc = escapeTypstText(ch.title);
+    const chTitleEsc = escapeTypstText(ch.title).replace(/\r?\n/g, ' \\\n  ');
+    const singleLineTitle = ch.title.replace(/\s*\r?\n+\s*/g, ' ').trim();
     const chSubtitleEsc = ch.subtitle ? escapeTypstText(ch.subtitle) : '';
     const author = chapterAuthor(project, ch);
     const chAuthorEsc = escapeTypstText(author);
     const chNumStr = escapeTypstString(effectiveChNum);
-    const chTitleStr = escapeTypstString(ch.title);
+    const chTitleStr = escapeTypstString(singleLineTitle);
     const chAuthorStr = project.isAnthology ? escapeTypstString(author) : '';
+    const hideTitle = ch.hideTitle === true;
 
     const openerDecor = (() => {
       if (style.templateId === 'route-modern') {
@@ -558,33 +562,36 @@ export function generateTypstSource(
       }
     }
 
-    const openerBlockLines = [
-      `#block(above: 0mm, below: 5.5mm, width: 100%, sticky: true)[`,
-      `  #set par(first-line-indent: 0em)`,
-      style.templateId === 'editorial-sans'
-        ? `  #align(${chTitleAlign})[#rect(width: 10mm, height: 0.7mm, fill: rgb("${style.typography.accentColor}"))]\n  #v(2mm)`
-        : '',
-      effectiveChNum
-        ? `  #align(${chNumAlign})[#${wrapOffset(`text(font: ${chNumFontTuple}, size: ${style.roles.chapterNum.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.chapterNum.fontWeight)}", fill: rgb("${style.roles.chapterNum.color}")${formatTrackingArg(style.roles.chapterNum.trackingEm, 0.24)})[${chNumEsc}]`, style.roles.chapterNum.offsetMm)}]\n  #v(2.5pt)`
-        : '',
-      `  #align(${chTitleAlign})[#${wrapOffset(`text(font: ${titleFontTuple}, size: ${style.roles.chapterTitle.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.chapterTitle.fontWeight)}", fill: rgb("${style.roles.chapterTitle.color}")${formatTrackingArg(style.roles.chapterTitle.trackingEm, 0.12)})[${chTitleEsc}]`, style.roles.chapterTitle.offsetMm)}]`,
-      chSubtitleEsc
-        ? `  #v(2pt)\n  #align(${chTitleAlign})[#text(font: ${authorFontTuple}, size: ${Math.max(8, +(style.roles.chapterTitle.fontSizePt * 0.65).toFixed(1))}pt, fill: rgb("${style.roles.chapterAuthor.color}"))[${chSubtitleEsc}]]`
-        : '',
-      author
-        ? `  #v(4pt)\n  #align(${chAuthorAlign})[#${wrapOffset(`text(font: ${authorFontTuple}, size: ${style.roles.chapterAuthor.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.chapterAuthor.fontWeight)}", fill: rgb("${style.roles.chapterAuthor.color}")${formatTrackingArg(style.roles.chapterAuthor.trackingEm)})[文 / ${chAuthorEsc}]`, style.roles.chapterAuthor.offsetMm)}]`
-        : '',
-      openerDecor,
-      `]`,
-    ];
+    const openerBlockLines = hideTitle
+      ? []
+      : [
+          `#block(above: 0mm, below: 5.5mm, width: 100%, sticky: true)[`,
+          `  #set par(first-line-indent: 0em)`,
+          style.templateId === 'editorial-sans'
+            ? `  #align(${chTitleAlign})[#rect(width: 10mm, height: 0.7mm, fill: rgb("${style.typography.accentColor}"))]\n  #v(2mm)`
+            : '',
+          effectiveChNum
+            ? `  #align(${chNumAlign})[#${wrapOffset(`text(font: ${chNumFontTuple}, size: ${style.roles.chapterNum.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.chapterNum.fontWeight)}", fill: rgb("${style.roles.chapterNum.color}")${formatTrackingArg(style.roles.chapterNum.trackingEm, 0.24)})[${chNumEsc}]`, style.roles.chapterNum.offsetMm)}]\n  #v(2.5pt)`
+            : '',
+          `  #align(${chTitleAlign})[#${wrapOffset(`text(font: ${titleFontTuple}, size: ${style.roles.chapterTitle.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.chapterTitle.fontWeight)}", fill: rgb("${style.roles.chapterTitle.color}")${formatTrackingArg(style.roles.chapterTitle.trackingEm, 0.12)})[${chTitleEsc}]`, style.roles.chapterTitle.offsetMm)}]`,
+          chSubtitleEsc
+            ? `  #v(2pt)\n  #align(${chTitleAlign})[#text(font: ${authorFontTuple}, size: ${Math.max(8, +(style.roles.chapterTitle.fontSizePt * 0.65).toFixed(1))}pt, fill: rgb("${style.roles.chapterAuthor.color}"))[${chSubtitleEsc}]]`
+            : '',
+          author
+            ? `  #v(4pt)\n  #align(${chAuthorAlign})[#${wrapOffset(`text(font: ${authorFontTuple}, size: ${style.roles.chapterAuthor.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.chapterAuthor.fontWeight)}", fill: rgb("${style.roles.chapterAuthor.color}")${formatTrackingArg(style.roles.chapterAuthor.trackingEm)})[文 / ${chAuthorEsc}]`, style.roles.chapterAuthor.offsetMm)}]`
+            : '',
+          openerDecor,
+          `]`,
+        ];
 
     lines.push(
-      `#metadata((num: "${chNumStr}", title: "${chTitleStr}", author: "${chAuthorStr}")) <ch-entry>`,
+      ...(hideTitle ? [] : [`#metadata((num: "${chNumStr}", title: "${chTitleStr}", author: "${chAuthorStr}")) <ch-entry>`]),
       `#metadata("${chTitleStr}") <ch-title>`,
+      `#metadata(${hideTitle ? 'true' : 'false'}) <ch-hide-hdr>`,
       `#metadata((kind: "${ch.kind}", id: "${escapeTypstString(chId)}", tags: (${ch.tags.map((tag) => `"${escapeTypstString(tag)}",`).join(' ')}))) <ch-opener>`,
     );
 
-    if (!grid.isFold && typstColumns > 1) {
+    if (!grid.isFold && typstColumns > 1 && (openerBlockLines.length > 0 || prefaceTypstLines.length > 0)) {
       // 双栏模式下，章标题与章首 AO3 标签/Summary/Notes 跨双栏全宽置顶，下方正文双栏排布
       lines.push(
         `#place(top, scope: "parent", float: true, clearance: 5mm)[`,
@@ -592,7 +599,7 @@ export function generateTypstSource(
         ...prefaceTypstLines,
         `]`,
       );
-    } else {
+    } else if (openerBlockLines.length > 0) {
       lines.push(...openerBlockLines);
     }
 

@@ -12,6 +12,7 @@ export interface PaginatedChapterStart {
   number: string;
   title: string;
   author?: string;
+  hideInToc?: boolean;
   pageNumber: number;
   spreadIndex: number;
 }
@@ -46,6 +47,7 @@ export interface PaginatedPage {
   isBlankPad?: boolean;
   isIllustrationPage?: boolean;
   isMetadataPage?: boolean;
+  hideHeader?: boolean;
   masterClass: PageMasterClass;
   heading?: PaginatedItem;
   /** 章首全宽前言块（如 AO3 标签档案盒 / Summary / Notes），双栏模式下跨两栏排布在正文上方 */
@@ -159,6 +161,7 @@ export function useBookPagination(
       chTags: string[],
       chKind: string,
       isChapterStart: boolean,
+      hideHeader = false,
     ) => {
       if (curPage) nextPages.push(curPage);
       const pageNumber = startOffsetPage + nextPages.length;
@@ -180,6 +183,7 @@ export function useBookPagination(
         chapterTitle: chTitle,
         chapterTags: chTags,
         isChapterStart,
+        hideHeader,
         masterClass,
         columns: Array.from({ length: colCount }, () => []),
       };
@@ -189,10 +193,12 @@ export function useBookPagination(
       const ch = book.chapters[chId];
       if (!ch) continue;
       let chBlocks = blocksMap[chId] ?? [];
+      const singleLineTitle = ch.title.replace(/\s*\n+\s*/g, ' ').trim();
+      const hideTitle = ch.hideTitle === true;
       const meta = chBlocks[0];
       if (!grid.isFold && book.style.templateId === 'ao3-classic' && book.style.typography.separateMetadataPage &&
           meta?.type === 'letter' && meta.title === 'AO3-META') {
-        openPage(chId, ch.title, ch.tags, ch.kind, false);
+        openPage(chId, singleLineTitle, ch.tags, ch.kind, false, true);
         const front = curPage!;
         front.isMetadataPage = true;
         front.masterClass = 'front-toc';
@@ -208,26 +214,29 @@ export function useBookPagination(
       }
       const author = chapterAuthor(book, ch);
 
-      openPage(chId, ch.title, ch.tags, ch.kind, true);
+      openPage(chId, singleLineTitle, ch.tags, ch.kind, true, hideTitle);
       const cp = curPage!;
       const displayNum = book.meta.hideChapterNumber ? '' : (ch.number ?? '');
       nextStarts.push({
         chapterId: chId,
         number: displayNum,
-        title: ch.title,
+        title: singleLineTitle,
         author,
+        hideInToc: hideTitle,
         pageNumber: cp.pageNumber,
         spreadIndex: views.viewForPage(cp.pageNumber),
       });
 
       stage.style.width = `${boxW}px`;
-      const headerH = measureHtml(
-        `<div style="padding-bottom:${5.5 * mm + (openerDetails[book.style.templateId] ?? 0)}px">
-          ${displayNum ? `<div class="${numberFontClass}" style="font-size:${chNumPx}px;font-weight:${r.chapterNum.fontWeight};letter-spacing:.24em">${escapeHtml(displayNum)}</div>` : ''}
-          <div class="${titleFontClass}" style="font-size:${chTitlePx}px;font-weight:${r.chapterTitle.fontWeight};margin-top:2px;letter-spacing:.12em">${escapeHtml(ch.title)}</div>
-          ${author ? `<div class="${authorFontClass}" style="font-size:${chAuthorPx}px;font-weight:${r.chapterAuthor.fontWeight};margin-top:4px">文 / ${escapeHtml(author)}</div>` : ''}
-        </div>`,
-      );
+      const headerH = hideTitle
+        ? 0
+        : measureHtml(
+            `<div style="padding-bottom:${5.5 * mm + (openerDetails[book.style.templateId] ?? 0)}px">
+              ${displayNum ? `<div class="${numberFontClass}" style="font-size:${chNumPx}px;font-weight:${r.chapterNum.fontWeight};letter-spacing:.24em">${escapeHtml(displayNum)}</div>` : ''}
+              <div class="${titleFontClass}" style="font-size:${chTitlePx}px;font-weight:${r.chapterTitle.fontWeight};margin-top:2px;letter-spacing:.12em;white-space:pre-line">${escapeHtml(ch.title)}</div>
+              ${author ? `<div class="${authorFontClass}" style="font-size:${chAuthorPx}px;font-weight:${r.chapterAuthor.fontWeight};margin-top:4px">文 / ${escapeHtml(author)}</div>` : ''}
+            </div>`,
+          );
 
       // 将章首连续的 AO3 元数据盒 / Summary / Notes 作为全宽前言块，双栏模式下跨栏置顶，不再挤进窄栏
       const isAo3PrefaceBlock = (blk: ContentBlock) =>
@@ -285,18 +294,20 @@ export function useBookPagination(
       }
 
       stage.style.width = `${colW}px`;
-      cp.heading = {
-        chapterId: chId,
-        blockId: `ch-hdr-${chId}`,
-        type: 'chapter-header',
-        raw: ch.title,
-        number: displayNum || undefined,
-        title: ch.title,
-        subtitle: ch.subtitle,
-        author,
-        sliceStart: 0,
-        sliceEnd: ch.title.length,
-      };
+      if (!hideTitle) {
+        cp.heading = {
+          chapterId: chId,
+          blockId: `ch-hdr-${chId}`,
+          type: 'chapter-header',
+          raw: ch.title,
+          number: displayNum || undefined,
+          title: ch.title,
+          subtitle: ch.subtitle,
+          author,
+          sliceStart: 0,
+          sliceEnd: ch.title.length,
+        };
+      }
 
       const lineHeight = bodyPx * book.style.typography.leadingRatio;
       const footnoteSpace = chBlocks.some(block => block.footnotes && Object.keys(block.footnotes).length) ? fnReservePx : 0;
@@ -329,7 +340,7 @@ export function useBookPagination(
       const currentColumn = () => curPage!.columns[columnIndex];
       const advanceColumn = () => {
         if (columnIndex + 1 === colCount) {
-          openPage(chId, ch.title, ch.tags, ch.kind, false);
+          openPage(chId, singleLineTitle, ch.tags, ch.kind, false, hideTitle);
           columnIndex = 0;
         } else {
           columnIndex++;
@@ -341,7 +352,7 @@ export function useBookPagination(
       for (const block of bodyBlocks) {
         // 轻小说式独立插图页：独占一页（无页眉页码），前后自动分页
         if (block.type === 'image' && block.fullPage && !grid.isFold) {
-          openPage(chId, ch.title, ch.tags, ch.kind, false);
+          openPage(chId, singleLineTitle, ch.tags, ch.kind, false, true);
           curPage!.isIllustrationPage = true;
           curPage!.masterClass = 'special-page';
           curPage!.columns[0].push({
@@ -364,7 +375,7 @@ export function useBookPagination(
         }
 
         if (forceNewPageBeforeNext) {
-          openPage(chId, ch.title, ch.tags, ch.kind, false);
+          openPage(chId, singleLineTitle, ch.tags, ch.kind, false, hideTitle);
           columnIndex = 0;
           columnLimit = bodyHeight;
           usedHeight = 0;

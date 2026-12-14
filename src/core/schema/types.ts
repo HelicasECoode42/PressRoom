@@ -87,6 +87,8 @@ export interface ChapterMeta {
   /** 合志支持：单篇独立作者署名（留空时沿用全书默认作者） */
   author?: string;
   useChapterByline?: boolean;
+  /** 隐藏章首标题与页眉且不进目录（适合自由扉页、题词页或自定义 Staff 页） */
+  hideTitle?: boolean;
   tags: string[];
   wordCount: number;
 }

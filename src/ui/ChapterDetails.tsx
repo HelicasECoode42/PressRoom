@@ -37,20 +37,27 @@ export function ChapterDetails({ chapter, anthology, onUpdate }: {
         />
       </label>
       <label className="block">
-        <span className="mb-1 block font-medium text-stone-700">当前章标题</span>
-        <input
-          key={chapter.title}
+        <span className="mb-1 block font-medium text-stone-700">当前章标题（回车可手动断成两行）</span>
+        <textarea
+          key={`${chapter.id}:${chapter.title}`}
+          rows={2}
           defaultValue={chapter.title}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur();
-          }}
           onBlur={(event) => {
-            const title = event.currentTarget.value.trim();
+            const title = event.currentTarget.value.replace(/\r\n/g, '\n').trim();
             event.currentTarget.value = title || chapter.title;
             if (title && title !== chapter.title) onUpdate({ title });
           }}
-          className="w-full rounded border border-stone-200 bg-white px-2 py-1"
+          className="w-full rounded border border-stone-200 bg-white px-2 py-1 leading-snug resize-y"
         />
+      </label>
+      <label className="flex items-center gap-2 text-stone-700 cursor-pointer pt-0.5">
+        <input
+          type="checkbox"
+          className="accent-stone-900"
+          checked={chapter.hideTitle ?? false}
+          onChange={(event) => onUpdate({ hideTitle: event.target.checked })}
+        />
+        <span>隐藏章首标题与页眉（不进目录，适合扉页 / Staff 页）</span>
       </label>
       {anthology && (
         <label className="block">

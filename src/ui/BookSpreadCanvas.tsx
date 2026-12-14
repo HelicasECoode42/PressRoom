@@ -867,6 +867,7 @@ export function BookSpreadCanvas({
               fontWeight: r.chapterTitle.fontWeight,
               textAlign: chTitleAlign,
               letterSpacing: `${r.chapterTitle.trackingEm ?? 0.12}em`,
+              whiteSpace: 'pre-line',
               transform: offsetStyle(r.chapterTitle.offsetMm),
             }}
           >
@@ -1336,7 +1337,7 @@ export function BookSpreadCanvas({
     return (
       <>
         <div className="page-inner relative z-10 h-full">
-          {book.style.headerFooter.showHeader && !pageObj.isChapterStart && !pageObj.isIllustrationPage && !pageObj.isMetadataPage && headerText.trim().length > 0 && (
+          {book.style.headerFooter.showHeader && !pageObj.isChapterStart && !pageObj.isIllustrationPage && !pageObj.isMetadataPage && !pageObj.hideHeader && headerText.trim().length > 0 && (
             <div
               className={`absolute ${headerFontClass} pb-1 truncate`}
               style={{
@@ -1476,7 +1477,7 @@ export function BookSpreadCanvas({
                   <span className="w-1.5 h-1.5 rounded-full" style={{ background: book.style.typography.accentColor }} />
                 </div>
                 <div className="space-y-3 font-serif-sc text-[#222]" style={{ fontSize: `${fItem}px` }}>
-                  {chapterStarts.map((c, idx) => (
+                  {chapterStarts.filter((c) => !c.hideInToc).map((c, idx) => (
                     <div key={c.chapterId} className="flex justify-between gap-2">
                       <span>
                         {!book.meta.hideChapterNumber && (
@@ -1511,7 +1512,7 @@ export function BookSpreadCanvas({
                   </div>
                 </div>
                 <div className="space-y-3 font-serif-sc text-[#222]" style={{ fontSize: `${fItem}px` }}>
-                  {chapterStarts.map((c, idx) => (
+                  {chapterStarts.filter((c) => !c.hideInToc).map((c, idx) => (
                     <div key={c.chapterId} className="flex items-baseline gap-2">
                       <span>
                         {!book.meta.hideChapterNumber ? `${CN_NUMS[idx + 1] ?? idx + 1}　` : ''}{c.title}

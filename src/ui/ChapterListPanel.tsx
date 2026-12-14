@@ -196,7 +196,8 @@ export function ChapterListPanel({
                 <div className="min-w-0">
                   <div className="truncate">
                     {ch.number ? <span className="text-stone-400 mr-1 text-[10px]">{ch.number}</span> : null}
-                    {ch.title}
+                    {ch.title.replace(/\s*\n+\s*/g, ' ')}
+                    {ch.hideTitle && <span className="ml-1 text-[9px] text-stone-400">(隐题)</span>}
                   </div>
                   {book.isAnthology && ch.author && (
                     <div className="text-[10px] text-stone-500">文 / {ch.author}</div>
