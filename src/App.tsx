@@ -8,12 +8,9 @@ import {
   EyeOff,
   FileArchive,
   FileUp,
-  GripVertical,
   HelpCircle,
-  ImagePlus,
   Layers,
   LayoutGrid,
-  Plus,
   Sparkles,
   Trash2,
   Undo2,
@@ -75,7 +72,7 @@ import { PrintSpecCard } from './ui/PrintSpecCard';
 import { FoldSettingsPanel } from './ui/FoldSettingsPanel';
 import { CoverPreviewModal } from './ui/CoverPreviewModal';
 import { PdfProofDialog } from './ui/PdfProofDialog';
-import { ChapterDetails } from './ui/ChapterDetails';
+import { ChapterListPanel } from './ui/ChapterListPanel';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { ImportModal } from './ui/ImportModal';
 import { IllustrationModal, type IllustrationDraft } from './ui/IllustrationModal';
@@ -172,8 +169,7 @@ export default function App() {
   const [inspTab, setInspTab] = useState<'layout' | 'chrome' | 'roles' | 'decor'>('layout');
   const [activeRole, setActiveRole] = useState<TextRoleId>('body');
   const [activeDecorId, setActiveDecorId] = useState<string | null>(null);
-  const [dragChapterIdx, setDragChapterIdx] = useState<number | null>(null);
-  const [dropChapterIdx, setDropChapterIdx] = useState<number | null>(null);
+
   const [toast, setToast] = useState('');
   const [compilingPdf, setCompilingPdf] = useState(false);
   const [compilingMsg, setCompilingMsg] = useState('');
@@ -1318,210 +1314,42 @@ export default function App() {
                     隐藏章首作者署名
                   </label>
                 )}
-                <div className="text-[11px] text-stone-400 px-1">按住左侧手柄可拖动章节顺序，支持随时删除或新建</div>
-
-                {!grid.isFold && activeBook.style.toc.enabled && <button
-                  onClick={() => goSpread(0, 'pointer')}
-                  className={`w-full text-left px-2.5 py-2 rounded-md flex items-center justify-between transition ${
-                    spread === 0 ? 'bg-stone-100 font-medium' : 'hover:bg-stone-50 text-stone-600'
-                  }`}
-                >
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-sky-500" />
-                    {activeBook.style.toc.versoBlank ? '目录与留白页' : '目录页'}
-                  </span>
-                  <span className="font-mono text-[11px] text-stone-400">{activeBook.style.toc.versoBlank ? 'p.1–2' : 'p.1'}</span>
-                </button>}
-
-                {activeBook.chapterOrder.map((chId, chIdx) => {
-                  const ch = activeBook.chapters[chId];
-                  if (!ch) return null;
-                  const startInfo = chapterStarts.find((s) => s.chapterId === chId);
-                  const pageNum = startInfo?.pageNumber;
-                  const targetSpread = startInfo?.spreadIndex ?? 0;
-                  const linked = getChapterLinkedMasterClasses(ch, activeBook.decorLayers);
-                  const isDropTarget = dropChapterIdx === chIdx && dragChapterIdx !== null && dragChapterIdx !== chIdx;
-
-                  return (
-                    <div
-                      key={chId}
-                      draggable
-                      onDragStart={() => setDragChapterIdx(chIdx)}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        if (dropChapterIdx !== chIdx) setDropChapterIdx(chIdx);
-                      }}
-                      onDragLeave={() => {
-                        if (dropChapterIdx === chIdx) setDropChapterIdx(null);
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        if (dragChapterIdx !== null && dragChapterIdx !== chIdx) {
-                          store.reorderChapters(dragChapterIdx, chIdx);
-                          notify('已调整章节顺序并自动重排页码');
-                        }
-                        setDragChapterIdx(null);
-                        setDropChapterIdx(null);
-                      }}
-                      onDragEnd={() => {
-                        setDragChapterIdx(null);
-                        setDropChapterIdx(null);
-                      }}
-                      className={`group rounded-md flex items-center gap-1 pr-1.5 transition border ${
-                        isDropTarget
-                          ? 'border-stone-900 bg-stone-100'
-                          : spread === targetSpread
-                            ? 'border-transparent bg-stone-100 font-medium'
-                            : 'border-transparent hover:bg-stone-50 text-stone-600'
-                      }`}
-                    >
-                      <span
-                        title="按住拖动排序"
-                        className="pl-1.5 py-2 text-stone-300 group-hover:text-stone-500 cursor-grab active:cursor-grabbing shrink-0"
-                      >
-                        <GripVertical className="w-3.5 h-3.5" />
-                      </span>
-                      <button
-                        onClick={() => {
-                          store.setActiveChapter(chId);
-                          goSpread(targetSpread, 'pointer');
-                        }}
-                        className="flex-1 min-w-0 text-left py-2 flex items-center justify-between gap-1.5"
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate">
-                            {ch.number ? <span className="text-stone-400 mr-1 text-[10px]">{ch.number}</span> : null}
-                            {ch.title}
-                          </div>
-                          {activeBook.isAnthology && ch.author && (
-                            <div className="text-[10px] text-stone-500">文 / {ch.author}</div>
-                          )}
-                          <div className="text-[10px] text-stone-500">
-                            {wordCounts.byChapter.get(chId)?.toLocaleString('zh-CN')} 字
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          {linked.map((mc) => (
-                            <span
-                              key={mc}
-                              title={`已启用装饰：${PAGE_MASTER_META[mc].label}`}
-                              className={`w-2 h-2 rounded-full ${PAGE_MASTER_META[mc].dotClass}`}
-                            />
-                          ))}
-                          <span className="font-mono text-[11px] text-stone-400">p.{pageNum ?? '…'}</span>
-                        </div>
-                      </button>
-                      {activeBook.chapterOrder.length > 1 && (
-                        <button
-                          onClick={() => setPendingDeleteChapter({ id: chId, title: ch.title })}
-                          title="删除此章节"
-                          className="p-1 rounded text-stone-300 hover:text-red-600 hover:bg-red-50 opacity-0 group-hover:opacity-100 transition shrink-0"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-
-                <div className="mt-2 grid grid-cols-2 gap-1.5">
-                  <button
-                    onClick={() => {
-                      void store.addChapter().then((newId) => {
-                        if (newId) notify('已新建章节，切至「改文字」即可撰写');
-                      });
-                    }}
-                    className="py-1.5 rounded-md border border-dashed border-stone-300 text-stone-600 hover:bg-stone-50 hover:text-stone-900 flex items-center justify-center gap-1 transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>新建章节</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      const targetCh = activeChapterId || activeBook.chapterOrder[0];
-                      if (targetCh) setIllustrationTarget({ chapterId: targetCh });
-                    }}
-                    title="在当前章节插入轻小说式独立插图页或文内插图"
-                    className="py-1.5 rounded-md border border-dashed border-stone-300 text-stone-600 hover:bg-stone-50 hover:text-stone-900 flex items-center justify-center gap-1 transition"
-                  >
-                    <ImagePlus className="w-3.5 h-3.5" />
-                    <span>插入插图页</span>
-                  </button>
-                </div>
-
-                {activeChapter && (
-                  <ChapterDetails key={activeChapter.id} chapter={activeChapter}
-                    anthology={activeBook.isAnthology}
-                    onUpdate={(patch) => store.updateChapterMeta(activeChapter.id, patch)} />
-                )}
-
-                {activeChapter && (() => {
-                  const chBlocks = blocksMap[activeChapter.id] ?? [];
-                  const chImages = chBlocks.filter((b) => b.type === 'image');
-                  if (chImages.length === 0) return null;
-                  return (
-                    <div className="mt-2 rounded-lg border border-stone-200 bg-stone-50 p-2 space-y-1.5">
-                      <div className="text-[11px] font-medium text-stone-700">
-                        本章插图 ({chImages.length})
-                      </div>
-                      {chImages.map((imgBlk, i) => {
-                        const loc = blockLocations[imgBlk.id]?.[0];
-                        const thumb = imgBlk.assetId ? decorUploadUrls[imgBlk.assetId] : undefined;
-                        return (
-                          <div
-                            key={imgBlk.id}
-                            className="flex items-center gap-1.5 px-1.5 py-1 rounded bg-white border border-stone-200 text-[11px]"
-                          >
-                            {thumb ? (
-                              <img src={thumb} alt="" className="w-6 h-6 rounded object-cover shrink-0 border border-stone-200" />
-                            ) : (
-                              <span className="w-6 h-6 rounded bg-stone-100 flex items-center justify-center text-[10px] text-stone-400 shrink-0">图</span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (loc) goSpread(loc.spreadIndex, 'pointer');
-                              }}
-                              className="flex-1 min-w-0 text-left hover:text-stone-900"
-                              title="跳转到此插图所在页"
-                            >
-                              <div className="truncate font-medium text-stone-700">
-                                {imgBlk.caption || `插图 ${i + 1}`}
-                              </div>
-                              <div className="text-[10px] text-stone-400 truncate">
-                                {imgBlk.fullPage ? '独立页' : '文内'}
-                                {loc ? ` · p.${loc.pageNumber}` : ''}
-                                {imgBlk.artist ? ` · ${imgBlk.artist}` : ''}
-                              </div>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setIllustrationTarget({ chapterId: activeChapter.id, blockId: imgBlk.id })}
-                              className="px-1.5 py-0.5 rounded border border-stone-200 text-[10px] text-stone-600 hover:bg-stone-100 shrink-0"
-                            >
-                              改
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                store.setChapterBlocks(
-                                  activeChapter.id,
-                                  chBlocks.filter((b) => b.id !== imgBlk.id),
-                                );
-                                void store.cleanupOrphanAssets();
-                                notify('已移除插图（可用 Ctrl+Z 撤销）');
-                              }}
-                              title="移除插图"
-                              className="p-0.5 rounded text-stone-400 hover:text-red-600 shrink-0"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
+                <ChapterListPanel
+                  book={activeBook}
+                  activeChapter={activeChapter}
+                  activeChapterId={activeChapterId}
+                  blocksMap={blocksMap}
+                  chapterStarts={chapterStarts}
+                  blockLocations={blockLocations}
+                  decorUploadUrls={decorUploadUrls}
+                  wordCounts={wordCounts}
+                  spread={spread}
+                  isFold={grid.isFold}
+                  pageMasterMeta={PAGE_MASTER_META}
+                  getLinkedMasterClasses={getChapterLinkedMasterClasses}
+                  onGoSpread={goSpread}
+                  onSelectChapter={(id) => store.setActiveChapter(id)}
+                  onReorderChapters={(from, to) => {
+                    store.reorderChapters(from, to);
+                    notify('已调整章节顺序并自动重排页码');
+                  }}
+                  onAddChapter={() => {
+                    void store.addChapter().then((newId) => {
+                      if (newId) notify('已新建章节，切至「改文字」即可撰写');
+                    });
+                  }}
+                  onRequestDeleteChapter={setPendingDeleteChapter}
+                  onUpdateChapterMeta={(id, patch) => store.updateChapterMeta(id, patch)}
+                  onOpenIllustration={(target) => {
+                    setIllustrationTarget(target);
+                  }}
+                  onRemoveIllustration={(chId, blkId) => {
+                    const chBlocks = blocksMap[chId] ?? [];
+                    store.setChapterBlocks(chId, chBlocks.filter((b) => b.id !== blkId));
+                    void store.cleanupOrphanAssets();
+                    notify('已移除插图（可用 Ctrl+Z 撤销）');
+                  }}
+                />
               </div>
             ) : (
               <AuditPanel
