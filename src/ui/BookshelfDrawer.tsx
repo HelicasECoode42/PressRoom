@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Archive, ArchiveRestore, BookOpen, Download, Plus, Trash2, Upload, Users, X } from 'lucide-react';
 import { usePressStore } from '../app/usePressStore';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ModalShell } from './ModalShell';
 
 interface Props {
   open: boolean;
@@ -30,8 +31,6 @@ export function BookshelfDrawer({ open, onClose, onBackup, onRestore }: Props) {
   const [showTrash, setShowTrash] = useState(false);
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState('');
-
-  if (!open) return null;
 
   const pendingDeleteBook = books.find((b) => b.id === pendingDelete) ?? null;
   const pendingPurgeBook = trashedBooks.find((b) => b.id === pendingPurge) ?? null;
@@ -68,9 +67,15 @@ export function BookshelfDrawer({ open, onClose, onBackup, onRestore }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex">
-      <div className="fixed inset-0 bg-black/25 backdrop-blur-[1px]" onClick={onClose} />
-      <div className="relative z-10 w-80 max-w-[85vw] bg-white border-r border-stone-200 h-full flex flex-col p-4 shadow-xl">
+    <>
+      <ModalShell
+        open={open}
+        onClose={onClose}
+        ariaLabel="本地书架"
+        variant="drawer-left"
+        backdropClassName="bg-black/25 backdrop-blur-[1px]"
+        panelClassName="w-80 max-w-[85vw] bg-white border-r border-stone-200 h-full flex flex-col p-4 shadow-xl"
+      >
         <div className="flex items-center justify-between pb-3 border-b border-stone-200">
           <div className="flex items-center gap-2 font-semibold text-sm">
             <BookOpen className="w-4 h-4" />
@@ -257,7 +262,7 @@ export function BookshelfDrawer({ open, onClose, onBackup, onRestore }: Props) {
         <div className="pt-2 border-t border-stone-200 text-[11px] text-stone-500 mt-2">
           所有书稿均保存在本机浏览器 IndexedDB，绝不上传云端。清理浏览器数据前请先导出备份。
         </div>
-      </div>
+      </ModalShell>
 
       <ConfirmDialog
         open={!!pendingRestore}
@@ -300,6 +305,6 @@ export function BookshelfDrawer({ open, onClose, onBackup, onRestore }: Props) {
           setPurgeTyped('');
         }}
       />
-    </div>
+    </>
   );
 }

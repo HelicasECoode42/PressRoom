@@ -137,6 +137,7 @@ export default function App() {
   const [shelfOpen, setShelfOpen] = useState(false);
   const [vaultOpen, setVaultOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [importAnchor, setImportAnchor] = useState<DOMRect | null>(null);
   const [coverOpen, setCoverOpen] = useState(false);
   const [foldModalOpen, setFoldModalOpen] = useState(false);
   const [illustrationTarget, setIllustrationTarget] = useState<{
@@ -1123,7 +1124,10 @@ export default function App() {
 
           <button
             data-tour="import"
-            onClick={() => setImportOpen(true)}
+            onClick={(e) => {
+              setImportAnchor(e.currentTarget.getBoundingClientRect());
+              setImportOpen(true);
+            }}
             className="px-2.5 py-1 rounded-md border border-stone-900 text-stone-900 hover:bg-stone-100 font-medium flex items-center gap-1"
           >
             <FileUp className="w-3.5 h-3.5" />
@@ -2229,6 +2233,7 @@ export default function App() {
       <TemplateVaultModal open={vaultOpen} onClose={() => setVaultOpen(false)} onNotify={notify} />
       <ImportModal
         open={importOpen}
+        anchorRect={importAnchor}
         onClose={() => setImportOpen(false)}
         onConfirmImport={async (chapters, replace) => {
           await store.importChapters(chapters, replace);

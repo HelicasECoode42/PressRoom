@@ -4,14 +4,16 @@ import { splitMarkdownToChapters } from '../core/text/textCleaner';
 import { countBodyWords } from '../core/text/wordCount';
 import { parseManuscriptFiles, type ImportedChapterPayload } from '../infra/parsers';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ModalShell } from './ModalShell';
 
 interface Props {
   open: boolean;
+  anchorRect?: DOMRect | null;
   onClose: () => void;
   onConfirmImport: (chapters: ImportedChapterPayload[], replaceExisting: boolean) => Promise<void>;
 }
 
-export function ImportModal({ open, onClose, onConfirmImport }: Props) {
+export function ImportModal({ open, anchorRect, onClose, onConfirmImport }: Props) {
   const [tab, setTab] = useState<'files' | 'paste'>('files');
   const [dragging, setDragging] = useState(false);
   const [replaceExisting, setReplaceExisting] = useState(false);
@@ -26,8 +28,6 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
   const [joinHardWraps, setJoinHardWraps] = useState(true);
   const [askReplace, setAskReplace] = useState(false);
   const [lastFiles, setLastFiles] = useState<File[] | null>(null);
-
-  if (!open) return null;
 
   const handleFiles = async (files: FileList | File[]) => {
     setError('');
@@ -122,9 +122,14 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-black/30 backdrop-blur-[1px]" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-xl bg-white rounded-xl border border-stone-200 shadow-2xl flex flex-col max-h-[85vh]">
+    <>
+      <ModalShell
+        open={open}
+        onClose={onClose}
+        ariaLabel="导入稿件"
+        anchorRect={anchorRect}
+        panelClassName="w-full max-w-xl bg-white rounded-xl border border-stone-200 shadow-2xl flex flex-col max-h-[85vh]"
+      >
         <div className="px-5 py-3.5 border-b border-stone-200 flex items-center justify-between">
           <div>
             <h2 className="text-sm font-semibold">导入稿件（支持自动拆章与多篇合并）</h2>
@@ -298,7 +303,7 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
             </button>
           </div>
         </div>
-      </div>
+      </ModalShell>
 
       <ConfirmDialog
         open={askReplace}
@@ -313,6 +318,6 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
           if (target.length > 0) void runImport(target);
         }}
       />
-    </div>
+    </>
   );
 }
