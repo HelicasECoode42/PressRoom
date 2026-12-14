@@ -27,6 +27,22 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r scripts/requirements-e2e.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: Browser workflows gate
+        env:
+          PRESSROOM_BROWSER: chromium
+          PRESSROOM_TEST_PDF: '1'
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 5187 --strictPort &
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:5187/ -o /dev/null; then break; fi
+            sleep 1
+          done
+          npm run test:e2e
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

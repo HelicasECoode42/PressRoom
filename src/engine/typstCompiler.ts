@@ -64,6 +64,8 @@ const BUILTIN_REMOTE_FONTS: Record<string, RemoteFontSource> = {
   },
 };
 
+const FONT_FETCH_RETRIES = 2;
+
 async function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), FONT_FETCH_TIMEOUT_MS);
@@ -74,7 +76,24 @@ async function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit): P
   }
 }
 
-/** 带浏览器 Cache API 持久缓存与超时保护的字体抓取器，首次拉取 CJK 字体后永久离线秒出 */
+async function fetchWithRetry(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= FONT_FETCH_RETRIES; attempt++) {
+    try {
+      const res = await fetchWithTimeout(input, init);
+      if (res.ok || (res.status >= 400 && res.status < 500)) return res;
+      lastError = new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      lastError = err;
+    }
+    if (attempt < FONT_FETCH_RETRIES) {
+      await new Promise((r) => globalThis.setTimeout(r, 400 * (attempt + 1)));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('字体下载失败');
+}
+
+/** 带浏览器 Cache API 持久缓存、重试退避与超时保护的字体抓取器，首次拉取 CJK 字体后永久离线秒出 */
 async function cachedFontFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
   if (typeof caches !== 'undefined') {
@@ -82,16 +101,16 @@ async function cachedFontFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       const cache = await caches.open(FONT_CACHE_NAME);
       const hit = await cache.match(url);
       if (hit) return hit.clone();
-      const res = await fetchWithTimeout(input, init);
+      const res = await fetchWithRetry(input, init);
       if (res.ok) {
         await cache.put(url, res.clone());
       }
       return res;
     } catch {
-      return fetchWithTimeout(input, init);
+      return fetchWithRetry(input, init);
     }
   }
-  return fetchWithTimeout(input, init);
+  return fetchWithRetry(input, init);
 }
 
 /**
