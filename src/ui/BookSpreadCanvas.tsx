@@ -94,6 +94,7 @@ export function BookSpreadCanvas({
   const [liveDragBreakGap, setLiveDragBreakGap] = useState<number | null>(null);
   const [liveResizeBadge, setLiveResizeBadge] = useState<{ layerId: string; sizeMm: number } | null>(null);
   const [liveImgResize, setLiveImgResize] = useState<{ blockId: string; widthPercent: number } | null>(null);
+  const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
 
   const formatRef = useRef<FormatSelection | null>(null);
   const pendingPosition = useRef<EditPosition | null>(null);
@@ -1103,6 +1104,23 @@ export function BookSpreadCanvas({
         );
       }
 
+      const commitQuoteEdit = (nextRaw: string) => {
+        setEditingQuoteId(null);
+        const chBlocks = [...(blocksMap[item.chapterId] ?? [])];
+        const bIdx = chBlocks.findIndex((b) => b.id === item.blockId);
+        if (bIdx < 0) return;
+        const trimmed = nextRaw.replace(/\r\n/g, '\n').trim();
+        if (trimmed === chBlocks[bIdx].raw) return;
+        if (!trimmed) {
+          chBlocks.splice(bIdx, 1);
+        } else {
+          chBlocks[bIdx] = { ...chBlocks[bIdx], raw: trimmed };
+        }
+        onUpdateChapterBlocks(item.chapterId, chBlocks);
+      };
+
+      const isEditingThisQuote = mode === 'text' && editingQuoteId === item.blockId;
+
       if (item.type === 'letter' && (item.title === 'Summary' || item.title === 'Notes')) {
         return (
           <div
@@ -1132,15 +1150,37 @@ export function BookSpreadCanvas({
             >
               {item.title}:
             </div>
-            <div
-              style={{
-                paddingLeft: '0.4em',
-                textAlign: r.quote.align,
-                whiteSpace: 'pre-wrap',
-              }}
-            >
-              <InlineMarkdownSlice raw={item.raw} styleOpts={buildInlineRenderStyle(quotePx)} />
-            </div>
+            {isEditingThisQuote ? (
+              <textarea
+                autoFocus
+                rows={Math.max(2, item.raw.split('\n').length + 1)}
+                defaultValue={item.raw}
+                onBlur={(e) => commitQuoteEdit(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setEditingQuoteId(null);
+                  }
+                }}
+                className="w-full bg-amber-50/40 rounded px-1.5 py-1 outline-none ring-1 ring-stone-400 resize-y"
+                style={{ fontSize: `${quotePx}px`, lineHeight: 1.6 }}
+              />
+            ) : (
+              <div
+                onClick={() => {
+                  if (mode === 'text') setEditingQuoteId(item.blockId);
+                }}
+                title={mode === 'text' ? '点击直接修改文字' : undefined}
+                className={mode === 'text' ? 'cursor-text hover:bg-stone-100/60 rounded transition' : undefined}
+                style={{
+                  paddingLeft: '0.4em',
+                  textAlign: r.quote.align,
+                  whiteSpace: 'pre-wrap',
+                }}
+              >
+                <InlineMarkdownSlice raw={item.raw} styleOpts={buildInlineRenderStyle(quotePx)} />
+              </div>
+            )}
           </div>
         );
       }
@@ -1165,9 +1205,32 @@ export function BookSpreadCanvas({
           }}
         >
           {deleteBtn}
-          <div>
-            <InlineMarkdownSlice raw={item.raw} styleOpts={buildInlineRenderStyle(quotePx)} />
-          </div>
+          {isEditingThisQuote ? (
+            <textarea
+              autoFocus
+              rows={Math.max(2, item.raw.split('\n').length + 1)}
+              defaultValue={item.raw}
+              onBlur={(e) => commitQuoteEdit(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setEditingQuoteId(null);
+                }
+              }}
+              className="w-full bg-amber-50/40 rounded px-1.5 py-1 outline-none ring-1 ring-stone-400 resize-y"
+              style={{ fontSize: `${quotePx}px`, lineHeight: book.style.typography.leadingRatio }}
+            />
+          ) : (
+            <div
+              onClick={() => {
+                if (mode === 'text') setEditingQuoteId(item.blockId);
+              }}
+              title={mode === 'text' ? '点击直接修改文字' : undefined}
+              className={mode === 'text' ? 'cursor-text hover:bg-stone-100/60 rounded transition' : undefined}
+            >
+              <InlineMarkdownSlice raw={item.raw} styleOpts={buildInlineRenderStyle(quotePx)} />
+            </div>
+          )}
           {item.signature && <div className="text-right mt-1">{item.signature}</div>}
           {item.date && <div className="text-right opacity-70 text-[0.9em]">{item.date}</div>}
         </div>
@@ -1466,22 +1529,32 @@ export function BookSpreadCanvas({
     const boxB = +((grid.bleedMm + book.style.margins.bottomMm) * mm).toFixed(2);
     const textFontClass = getFontCssClass(r.quote.fontId, allFonts);
     const headingFontClass = getFontCssClass(r.chapterTitle.fontId, allFonts);
-    const rowPx = +(Math.max(8, r.quote.fontSizePt) * 0.352778 * mm).toFixed(2);
-    const titlePx = +(Math.max(11, r.quote.fontSizePt * 1.35) * 0.352778 * mm).toFixed(2);
-    const subPx = +(Math.max(6.8, r.quote.fontSizePt * 0.78) * 0.352778 * mm).toFixed(2);
-    const noticePx = +(Math.max(7.2, r.footnote.fontSizePt) * 0.352778 * mm).toFixed(2);
+    const basePt = colophon.fontSizePt ?? Math.max(8, r.quote.fontSizePt);
+    const rowPx = +(basePt * 0.352778 * mm).toFixed(2);
+    const titlePx = +(Math.max(10.5, basePt * 1.35) * 0.352778 * mm).toFixed(2);
+    const subPx = +(Math.max(6.8, basePt * 0.78) * 0.352778 * mm).toFixed(2);
+    const noticePx = +(Math.max(6.8, basePt * 0.84) * 0.352778 * mm).toFixed(2);
     const accent = book.style.typography.accentColor;
 
     const isMinimal = colophon.layout === 'minimal';
     const isSidebar = colophon.layout === 'sidebar';
+    const vAlign = colophon.verticalAlign ?? 'center';
+    const justifyClass =
+      vAlign === 'top' ? 'justify-start' : vAlign === 'bottom' ? 'justify-end' : 'justify-center';
 
     return (
       <>
         <div
-          className={`page-inner relative z-10 h-full flex flex-col ${isMinimal ? 'justify-center items-center' : 'justify-center'}`}
+          className={`page-inner relative z-10 h-full flex flex-col ${justifyClass} ${isMinimal ? 'items-center' : ''}`}
           style={{ padding: `${boxT}px ${boxR}px ${boxB}px ${boxL}px`, color: r.body.color }}
         >
-          <div className={isMinimal ? 'w-[82%] max-w-full' : 'w-full'}>
+          <div
+            className={isMinimal ? 'w-[82%] max-w-full' : 'w-full'}
+            style={{
+              paddingTop: vAlign === 'top' ? `${+(8 * mm).toFixed(1)}px` : undefined,
+              paddingBottom: vAlign === 'bottom' ? `${+(6 * mm).toFixed(1)}px` : undefined,
+            }}
+          >
             {(colophon.heading || colophon.subtitle) && (
               <div className={isMinimal ? 'mb-5 text-center' : 'mb-4'}>
                 {colophon.subtitle && (

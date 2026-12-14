@@ -183,6 +183,7 @@ export interface BookSnapshot {
 
 export type ColophonLayout = 'minimal' | 'ruled' | 'sidebar';
 export type ColophonPlacement = 'toc-verso' | 'back-matter';
+export type ColophonVerticalAlign = 'top' | 'center' | 'bottom';
 
 export interface ColophonRow {
   label: string;
@@ -193,6 +194,10 @@ export interface ColophonConfig {
   enabled: boolean;
   placement: ColophonPlacement;
   layout: ColophonLayout;
+  /** 垂直位置：偏上 / 居中 / 偏下（默认 center） */
+  verticalAlign?: ColophonVerticalAlign;
+  /** 可选独立字号（pt）；留空时跟随「文字角色 → 引文 / AO3档案」字号 */
+  fontSizePt?: number;
   heading: string;
   subtitle?: string;
   rows: ColophonRow[];

@@ -176,6 +176,52 @@ export function ColophonModal({
             ))}
           </div>
 
+          <div className="grid grid-cols-2 gap-3 p-2.5 rounded-lg bg-stone-50 border border-stone-200">
+            <div>
+              <span className="text-[11px] text-stone-500 block mb-1">页面垂直位置</span>
+              <div className="grid grid-cols-3 gap-1">
+                {([
+                  ['top', '偏上'],
+                  ['center', '居中'],
+                  ['bottom', '偏下'],
+                ] as const).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setDraft((d) => ({ ...d, verticalAlign: val }))}
+                    className={`py-1 rounded border text-[11px] transition ${
+                      (draft.verticalAlign ?? 'center') === val
+                        ? 'bg-stone-900 text-white border-stone-900 font-medium'
+                        : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-100'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <div className="flex justify-between text-[11px] mb-1">
+                <span className="text-stone-500">条目字号</span>
+                <span className="font-mono text-stone-700">
+                  {(draft.fontSizePt ?? Math.max(8, book.style.roles.quote.fontSizePt)).toFixed(1)} pt
+                </span>
+              </div>
+              <input
+                type="range"
+                min={7}
+                max={13}
+                step={0.5}
+                value={draft.fontSizePt ?? Math.max(8, book.style.roles.quote.fontSizePt)}
+                onChange={(e) => setDraft((d) => ({ ...d, fontSizePt: Number(e.target.value) }))}
+                className="w-full studio-range"
+              />
+              <div className="text-[10px] text-stone-400 mt-0.5">
+                字体与颜色跟随右侧「文字角色 → 引文 / AO3档案」
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
               <span className="text-stone-500 block mb-1">页标题（留空则纯列表无标题）</span>

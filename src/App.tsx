@@ -2012,7 +2012,7 @@ export default function App() {
                   </div>
                   {activeRole === 'quote' && (
                     <div className="text-[10px] text-stone-400 mb-1.5">
-                      同步控制书信、引文及 AO3 标签档案框 / Summary / Notes 的字体、字号与颜色
+                      同步控制书信、引文、AO3 档案（标签框 / Summary / Notes）以及刊本信息 / Staff 页的字体与颜色
                     </div>
                   )}
                   <input

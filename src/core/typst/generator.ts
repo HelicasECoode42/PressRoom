@@ -386,10 +386,11 @@ export function generateTypstSource(
     const rows = getVisibleColophonRows(colophon);
     const isMinimal = colophon.layout === 'minimal';
     const isSidebar = colophon.layout === 'sidebar';
-    const rowPt = Math.max(8, style.roles.quote.fontSizePt);
-    const titlePt = Math.max(11, +(style.roles.quote.fontSizePt * 1.35).toFixed(1));
-    const subPt = Math.max(6.8, +(style.roles.quote.fontSizePt * 0.78).toFixed(1));
-    const noticePt = Math.max(7.2, style.roles.footnote.fontSizePt);
+    const vAlign = colophon.verticalAlign ?? 'center';
+    const rowPt = colophon.fontSizePt ?? Math.max(8, style.roles.quote.fontSizePt);
+    const titlePt = Math.max(10.5, +(rowPt * 1.35).toFixed(1));
+    const subPt = Math.max(6.8, +(rowPt * 0.78).toFixed(1));
+    const noticePt = Math.max(6.8, +(rowPt * 0.84).toFixed(1));
     const accent = style.typography.accentColor;
 
     const gridRows = rows.map((row) => {
@@ -400,7 +401,7 @@ export function generateTypstSource(
 
     const inner: string[] = [
       `  #set par(first-line-indent: 0em, justify: false)`,
-      `  #v(1fr)`,
+      vAlign === 'top' ? `  #v(8mm)` : `  #v(1fr)`,
       isMinimal ? `  #align(center)[#block(width: 82%)[` : `  #block(width: 100%)[`,
     ];
 
@@ -447,7 +448,7 @@ export function generateTypstSource(
       );
     }
 
-    inner.push(isMinimal ? `  ]]` : `  ]`, `  #v(1fr)`);
+    inner.push(isMinimal ? `  ]]` : `  ]`, vAlign === 'bottom' ? `  #v(6mm)` : `  #v(1fr)`);
 
     return [
       `#page(columns: 1, header: none, footer: none, background: ${frontBg}, foreground: ${frontFg})[`,

@@ -377,6 +377,10 @@ function sanitizeColophonConfig(raw: unknown): ColophonConfig | undefined {
     enabled: raw.enabled === true,
     placement: raw.placement === 'back-matter' ? 'back-matter' : 'toc-verso',
     layout: raw.layout === 'ruled' ? 'ruled' : raw.layout === 'sidebar' ? 'sidebar' : 'minimal',
+    verticalAlign: raw.verticalAlign === 'top' ? 'top' : raw.verticalAlign === 'bottom' ? 'bottom' : 'center',
+    ...(typeof raw.fontSizePt === 'number' && Number.isFinite(raw.fontSizePt)
+      ? { fontSizePt: clampNumber(raw.fontSizePt, 9, 6.5, 16) }
+      : {}),
     heading: safeText(raw.heading, '', 80),
     subtitle: typeof raw.subtitle === 'string' ? safeText(raw.subtitle, '', 60) : '',
     rows,
