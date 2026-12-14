@@ -312,8 +312,8 @@ async function getCompiler(onProgress?: (msg: string) => void): Promise<TypstCom
       import('@myriaddreamin/typst.ts/dist/esm/options.init.mjs'),
     ]);
     const compiler = createTypstCompiler();
-    // 同源已提供思源宋体 SC + JP 补字时，不再拉取 typst.ts 缓慢的第三方 cjk 远程字体
-    const hasLocalCjk = builtinFontBuffers.has('./fonts/NotoSerifSC-Regular.otf');
+    // 同源已提供思源宋体 SC 或用户已上传本地字体时，不再拉取 typst.ts 缓慢/受 CSP 限制的第三方 cjk 远程字体
+    const hasLocalCjk = builtinFontBuffers.has('./fonts/NotoSerifSC-Regular.otf') || uploadedFontBuffers.length > 0;
     const fontLoader = loadFonts([...uploadedFontBuffers, ...builtinFontBuffers.values()], {
       assets: hasLocalCjk ? ['text'] : ['text', 'cjk'],
       fetcher: cachedFontFetch,

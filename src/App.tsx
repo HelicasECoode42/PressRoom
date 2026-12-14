@@ -936,7 +936,12 @@ export default function App() {
         notify(`未能在线拉取 ${fallbackFonts.join('、')}，本次已回退为默认宋体；可挂载本地 .ttf/.otf 离线使用`);
       }
     } catch (err) {
-      notify(`PDF 编译失败（可先点 .typ 导出源码包）：${err instanceof Error ? err.message : ''}`);
+      const msg = err instanceof Error ? err.message : '';
+      if (/Failed to fetch dynamically imported module|Importing a module script failed|ChunkLoadError/i.test(msg)) {
+        notify('网站刚刚发布了新版本，请刷新页面（F5 / Cmd+R）后重新导出（书稿已保存在本地，不会丢失）');
+      } else {
+        notify(`PDF 编译失败（可先点 .typ 导出源码包）：${msg}`);
+      }
     } finally {
       setCompilingPdf(false);
       setCompilingMsg('');
@@ -2268,6 +2273,33 @@ export default function App() {
         onBackup={handleBackup}
         onRestore={handleRestore}
       />
+      {compilingPdf && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,24rem)] rounded-xl bg-stone-900/95 text-white px-4 py-3 shadow-2xl border border-stone-700/80 text-xs space-y-2 backdrop-blur-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate font-medium">{compilingMsg || '正在编译送印 PDF…'}</span>
+          </div>
+          {(() => {
+            const m = compilingMsg.match(/(\d+)%/);
+            const pct = m ? Math.min(100, Number(m[1])) : null;
+            return (
+              <div className="h-1.5 w-full rounded-full bg-stone-700 overflow-hidden">
+                {pct !== null ? (
+                  <div
+                    className="h-full bg-amber-400 transition-[width] duration-150 ease-out"
+                    style={{ width: `${pct}%` }}
+                  />
+                ) : (
+                  <div className="h-full w-1/3 bg-amber-400/90 animate-pulse rounded-full" />
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
       {pdfProof && <PdfProofDialog {...pdfProof} onPageCount={recordPageCount} draftPages={grid.isFold ? undefined : totalPages} close={() => setPdfProof(null)} />}
       <ConfirmDialog
         open={!!pendingDeleteChapter}
