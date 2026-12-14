@@ -941,6 +941,7 @@ export default function App() {
         [...current.books, ...current.trashedBooks], current.activeBookId,
         current.blocksMap, current.templates, current.customFonts, current.pendingChapterRows(),
       );
+      try { localStorage.setItem('pressroom_last_backup_at', String(Date.now())); } catch { /* ignore quota */ }
       notify('已导出工程备份，请保存好这个 .zip');
     } catch (err) {
       notify(`导出备份失败：${err instanceof Error ? err.message : '未知错误'}`);

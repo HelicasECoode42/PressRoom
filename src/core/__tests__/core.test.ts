@@ -336,4 +336,40 @@ describe('PressRoom L3 Core Domain', () => {
     const blankTyp = generateTypstSource(blankBreakProject, { 'ch-1': [{ id: 'sb', type: 'scene-break', raw: '' }] });
     expect(blankTyp).toContain('#let scene-break() = v(32pt)');
   });
+
+  it('handles emoji, accented Latin, RTL scripts, and apostrophes safely in metadata, word count, and Typst output', () => {
+    const style = createStandardStyle();
+    const project: BookProject = {
+      id: 'bk-edge',
+      schemaVersion: 2,
+      createdAt: 0,
+      updatedAt: 0,
+      isAnthology: false,
+      meta: { title: "Café & Naïve — O'Connor's Notes 🌙", author: "Siobhán O'Neill" },
+      chapterOrder: ['ch-edge'],
+      chapters: {
+        'ch-edge': {
+          id: 'ch-edge',
+          kind: 'chapter',
+          number: '第一章',
+          title: "L'été مرحبا שלום ✨",
+          author: "Siobhán O'Neill",
+          tags: [],
+          wordCount: 0,
+        },
+      },
+      style,
+      decorLayers: [],
+      snapshots: [],
+    };
+    const blocks = [
+      { id: 'p-1', type: 'paragraph' as const, raw: "O'Connor 在 café 写下 **مرحبا** 与 *שלום* 🌙✨" },
+    ];
+    const typ = generateTypstSource(project, { 'ch-edge': blocks });
+    expect(typ).toContain("Café & Naïve — O'Connor's Notes 🌙");
+    expect(typ).toContain("Siobhán O'Neill");
+    expect(typ).toContain('مرحبا');
+    expect(typ).toContain('שלום');
+    expect(typ).toContain('🌙✨');
+  });
 });

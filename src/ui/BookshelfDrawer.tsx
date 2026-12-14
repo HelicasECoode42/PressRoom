@@ -211,7 +211,22 @@ export function BookshelfDrawer({ open, onClose, onBackup, onRestore }: Props) {
 
         {/* 工程备份 */}
         <div className="pt-3 mt-2 border-t border-stone-200 space-y-1.5 text-xs">
-          <div className="text-stone-500 text-[11px]">工程备份（含书稿、章节、模板与装饰资源）</div>
+          <div className="flex items-center justify-between gap-2 text-stone-500 text-[11px]">
+            <span>工程备份（含书稿、章节、模板与素材）</span>
+            {(() => {
+              let lastAt = 0;
+              try { lastAt = Number(localStorage.getItem('pressroom_last_backup_at') || 0); } catch { /* ignore */ }
+              const days = lastAt > 0 ? Math.floor((Date.now() - lastAt) / 86_400_000) : null;
+              if (days === null || days >= 7) {
+                return (
+                  <span className="shrink-0 rounded-full bg-amber-100 text-amber-800 px-1.5 py-0.5 text-[10px]">
+                    {days === null ? '尚未备份' : `${days} 天未备份`}
+                  </span>
+                );
+              }
+              return <span className="shrink-0 text-[10px] text-emerald-700">{days === 0 ? '今日已备份' : `${days} 天前备份`}</span>;
+            })()}
+          </div>
           <div className="flex gap-1.5">
             <button
               onClick={() => void onBackup()}
