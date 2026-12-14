@@ -16,10 +16,11 @@ def download_pdf_proof(page):
     page.get_by_role("button", name="PDF 校样与导出", exact=True).click()
     proof = page.get_by_role("dialog", name="送印校样")
     expect(proof).to_be_visible(timeout=120000)
-    viewer = proof.locator('iframe[title="送印 PDF 校样"]')
-    expect(viewer).to_have_attribute("src", re.compile("^blob:"))
+    expect(proof.locator('canvas[data-rendered]').first).to_be_visible(timeout=30000)
+    viewer = proof.get_by_role('link', name='新标签页查看原件')
+    expect(viewer).to_have_attribute("href", re.compile("^blob:"))
     proof_hash = viewer.evaluate("""async (frame) => {
-        const bytes = await (await fetch(frame.src)).arrayBuffer();
+        const bytes = await (await fetch(frame.href)).arrayBuffer();
         const hash = await crypto.subtle.digest('SHA-256', bytes);
         return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
     }""")

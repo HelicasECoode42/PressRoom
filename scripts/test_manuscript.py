@@ -95,6 +95,33 @@ def run(browser):
     print('illustration PDF', sheets)
     assert len(sheets) == 2 and '首段@Artist后文' in sheets[0] and sheets[1] == '@Artist2'
     assert all(len(pg.images) > 0 for pg in pdf.pages)
+    expect(p.get_by_text('按当前 PDF 计页', exact=True)).to_be_visible()
+    E("""async chapters=>{
+      const style=(await import('/src/core/style/presets.ts')).createAo3ClassicStyle()
+      Object.values(style.roles).forEach(r=>r.fontId='source-han-serif-sc')
+      style.toc.enabled=false
+      S().updateStyle(s=>{Object.assign(s,style)})
+      chapters[0].blocks.push({type:'paragraph',raw:'**'+'山川江河日月星辰'.repeat(300)+'**'})
+      await S().importChapters(chapters,true)
+    }""", serial)
+    click('精确预览')
+    proof = p.get_by_role('dialog',name='送印校样')
+    expect(proof.locator('canvas[data-rendered]').first).to_be_visible(timeout=30000)
+    with p.expect_download() as download:
+        click('下载此校样 PDF')
+    printed = PdfReader(download.value.path())
+    expect(proof.get_by_label('校样总页数')).to_have_text(f'共 {len(printed.pages)} 页')
+    text = ''
+    for index, sheet in enumerate(printed.pages, 1):
+        proof.get_by_label('校样页码').fill(str(index))
+        canvas = proof.locator(f'canvas[data-rendered="{index}"]')
+        expect(canvas).to_be_visible()
+        ratio = canvas.evaluate('c=>c.width/c.height')
+        assert abs(ratio - float(sheet.mediabox.width)/float(sheet.mediabox.height)) < .001
+        text += ''.join(sheet.extract_text().split())
+    assert '山川江河日月星辰' * 300 in ''.join(c for c in text if c in '山川江河日月星辰')
+    assert all(word in text for word in ['第一章尾注','全书尾注','叶青','林舟','潮落'])
+    print('serial PDF and rendered page dimensions passed',len(printed.pages))
     p.close()
 
 

@@ -177,7 +177,15 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [compilingPdf, setCompilingPdf] = useState(false);
   const [compilingMsg, setCompilingMsg] = useState('');
-  const [pdfProof, setPdfProof] = useState<{ blob: Blob; filename: string } | null>(null);
+  const [pdfProof, setPdfProof] = useState<{
+    blob: Blob; filename: string; book: BookProject; blocks: Record<string, ContentBlock[]>; initialPage: number;
+  } | null>(null);
+  const [printed, setPrinted] = useState<{
+    book: BookProject; blocks: Record<string, ContentBlock[]>; count: number;
+  } | null>(null);
+  const recordPageCount = useCallback((count: number) => {
+    if (pdfProof) setPrinted({ book: pdfProof.book, blocks: pdfProof.blocks, count });
+  }, [pdfProof]);
   const [decorUploadUrls, setDecorUploadUrls] = useState<Record<string, string>>({});
   const [pendingDeleteChapter, setPendingDeleteChapter] = useState<{ id: string; title: string } | null>(null);
 
@@ -883,7 +891,7 @@ export default function App() {
     }
   };
 
-  const handleExportPdf = async () => {
+  const handleExportPdf = async (fromCanvas = false) => {
     setCompilingPdf(true);
     setCompilingMsg('准备装饰资源与内置字体…');
     try {
@@ -906,7 +914,11 @@ export default function App() {
       });
       const copy = new Uint8Array(pdfBytes.byteLength);
       copy.set(pdfBytes);
+      const views = pageViews(book.style.toc, grid.foldPanels, singlePage);
+      const initialPage = fromCanvas && !grid.isFold && spread >= views.frontViews
+        ? views.frontPages + views.bodyIndex(spread) + 1 : 1;
       setPdfProof({
+        book, blocks, initialPage,
         blob: new Blob([copy], { type: 'application/pdf' }),
         filename: `${sanitizeFilename(book.meta.title, 'book')}-print.pdf`,
       });
@@ -980,9 +992,11 @@ export default function App() {
       !(layer.zLayer === 'underlay' && layer.sizeMm >= 120) &&
       (layer.xPct < 5 || layer.xPct > 84 || layer.yPct < 5 || layer.yPct > 86),
   );
+  const printedPages = !grid.isFold && printed?.book === activeBook && printed.blocks === blocksMap
+    ? printed.count : undefined;
   const printSpec = useMemo(
-    () => evaluatePrintSpec(activeBook.style, totalPages),
-    [activeBook.style, totalPages],
+    () => evaluatePrintSpec(activeBook.style, printedPages ?? totalPages),
+    [activeBook.style, totalPages, printedPages],
   );
   const hasRedAudit =
     grid.insideUnsafe ||
@@ -1564,6 +1578,8 @@ export default function App() {
                 </button>
               ))}
             </div>
+            <button className="rounded-full border border-stone-400 px-3 py-1 text-xs"
+              disabled={compilingPdf} onClick={() => void handleExportPdf(true)}>精确预览</button>
             <span className="text-xs text-stone-500">{EDIT_MODES.find((m) => m.id === mode)?.hint}</span>
             <output aria-label="全书字数" className="text-xs tabular-nums text-stone-600"
               title="正文与书信：汉字逐字计算，其他连续字母或数字按词计算。">
@@ -1753,6 +1769,7 @@ export default function App() {
                   </div>
                 )}
 
+                <p className="text-xs text-stone-500">{grid.isFold ? '按折面计数' : printedPages ? '按当前 PDF 计页' : '画布估算页数 · 精确预览后更新'}</p>
                 <PrintSpecCard
                   paper={activeBook.style.paper}
                   spec={printSpec}
@@ -2350,7 +2367,7 @@ export default function App() {
         onBackup={handleBackup}
         onRestore={handleRestore}
       />
-      {pdfProof && <PdfProofDialog {...pdfProof} close={() => setPdfProof(null)} />}
+      {pdfProof && <PdfProofDialog {...pdfProof} onPageCount={recordPageCount} draftPages={grid.isFold ? undefined : totalPages} close={() => setPdfProof(null)} />}
       <ConfirmDialog
         open={!!pendingDeleteChapter}
         title={`删除章节「${pendingDeleteChapter?.title ?? ''}」？`}
