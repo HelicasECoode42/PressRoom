@@ -99,6 +99,7 @@ export function BookSpreadCanvas({
   const transferringFocusRef = useRef(false);
   const [liveDraft, setLiveDraft] = useState<{ chapterId: string; blockId: string; raw: string } | null>(null);
   const [wholeSelected, setWholeSelected] = useState<{ chapterId: string; blockId: string } | null>(null);
+  const [selectionPopover, setSelectionPopover] = useState<{ x: number; y: number } | null>(null);
   const prevSingleRef = useRef(singlePage);
   const prevRightRectRef = useRef<DOMRect | null>(null);
 
@@ -106,8 +107,56 @@ export function BookSpreadCanvas({
     if (mode !== 'text') {
       setLiveDraft(null);
       setWholeSelected(null);
+      setSelectionPopover(null);
     }
   }, [mode, book.id]);
+
+  // 划线或跨页 Ctrl+A 时，在选区正上方浮现轻量格式条（零占位，不推挤画布）
+  useEffect(() => {
+    if (mode !== 'text') return;
+    const updatePopover = () => {
+      const container = bookContainerRef.current;
+      if (!container) { setSelectionPopover(null); return; }
+      if (wholeSelected) {
+        const el = container.querySelector<HTMLElement>(`p[data-bid="${CSS.escape(wholeSelected.blockId)}"]`);
+        if (el) {
+          const rect = el.getBoundingClientRect();
+          setSelectionPopover({
+            x: Math.max(120, Math.min(window.innerWidth - 120, rect.left + rect.width / 2)),
+            y: Math.max(56, rect.top - 8),
+          });
+          return;
+        }
+      }
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount || sel.isCollapsed) {
+        setSelectionPopover(null);
+        return;
+      }
+      const anchorEl = (sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement)?.closest<HTMLElement>('p[data-bid]');
+      const focusEl = (sel.focusNode instanceof Element ? sel.focusNode : sel.focusNode?.parentElement)?.closest<HTMLElement>('p[data-bid]');
+      if (!anchorEl || !focusEl || !container.contains(anchorEl) || !container.contains(focusEl) || anchorEl.dataset.bid !== focusEl.dataset.bid) {
+        setSelectionPopover(null);
+        return;
+      }
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setSelectionPopover(null);
+        return;
+      }
+      setSelectionPopover({
+        x: Math.max(120, Math.min(window.innerWidth - 120, rect.left + rect.width / 2)),
+        y: Math.max(56, rect.top - 8),
+      });
+    };
+    updatePopover();
+    document.addEventListener('selectionchange', updatePopover);
+    window.addEventListener('resize', updatePopover);
+    return () => {
+      document.removeEventListener('selectionchange', updatePopover);
+      window.removeEventListener('resize', updatePopover);
+    };
+  }, [mode, wholeSelected, spread]);
 
   const effectiveBlocksMap = useMemo(() => {
     if (!liveDraft) return blocksMap;
@@ -1508,20 +1557,35 @@ export function BookSpreadCanvas({
 
   return (
     <div ref={spreadViewRef} className="w-full max-w-[920px] flex flex-col items-center gap-3.5">
-      {mode === 'text' && (
-        <div role="toolbar" aria-label="正文格式" className="flex flex-wrap items-center gap-1 text-xs text-stone-700">
-          {([['加粗', '**'], ['斜体', '*'], ['高亮', '=='], ['删除线', '~~']] as const).map(([label, mark]) =>
-            <button key={mark} type="button" className="rounded px-3 py-1 hover:bg-stone-200 transition-colors"
-              onMouseDown={e => e.preventDefault()}
-              onClick={() => applyFormat(mark)}>{label}</button>)}
+      {mode === 'text' && selectionPopover && (
+        <div
+          role="toolbar"
+          aria-label="正文格式"
+          style={{ left: `${selectionPopover.x}px`, top: `${selectionPopover.y}px` }}
+          className="fixed z-40 -translate-x-1/2 -translate-y-full flex items-center gap-0.5 rounded-lg bg-stone-900/95 text-white px-1.5 py-1 shadow-xl text-xs backdrop-blur-xs"
+        >
           {wholeSelected && (() => {
             const len = (effectiveBlocksMap[wholeSelected.chapterId] ?? []).find(b => b.id === wholeSelected.blockId)?.raw.length ?? 0;
             return (
-              <span className="ml-2 rounded-full bg-sky-100 text-sky-800 px-2.5 py-0.5 text-[11px]">
-                已选中跨页整段（{len} 字）
+              <span className="px-2 py-0.5 text-[11px] text-sky-300 border-r border-stone-700 mr-0.5 whitespace-nowrap">
+                整段 {len} 字
               </span>
             );
           })()}
+          {([['加粗', '**'], ['斜体', '*'], ['高亮', '=='], ['删除线', '~~']] as const).map(([label, mark]) => (
+            <button
+              key={mark}
+              type="button"
+              className="rounded px-2.5 py-1 hover:bg-stone-700 transition-colors whitespace-nowrap"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                applyFormat(mark);
+                setSelectionPopover(null);
+              }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       )}
       {/* 隐藏离屏分页测量盒 */}

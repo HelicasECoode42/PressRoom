@@ -26,6 +26,7 @@ interface Props {
   onUpdateChapterMeta: (chapterId: string, patch: Partial<ChapterMeta>) => void;
   onOpenIllustration: (target: { chapterId: string; blockId?: string }, anchorRect?: DOMRect | null) => void;
   onRemoveIllustration: (chapterId: string, blockId: string) => void;
+  onToggleToc: (enabled: boolean) => void;
 }
 
 export function ChapterListPanel({
@@ -49,6 +50,7 @@ export function ChapterListPanel({
   onUpdateChapterMeta,
   onOpenIllustration,
   onRemoveIllustration,
+  onToggleToc,
 }: Props) {
   const [dragChapterIdx, setDragChapterIdx] = useState<number | null>(null);
   const [dropChapterIdx, setDropChapterIdx] = useState<number | null>(null);
@@ -95,20 +97,45 @@ export function ChapterListPanel({
     <>
       <div className="text-[11px] text-stone-400 px-1">按住左侧手柄可拖动章节顺序，支持随时删除或新建</div>
 
-      {!isFold && book.style.toc.enabled && (
-        <button
-          onClick={() => onGoSpread(0, 'pointer')}
-          className={`w-full text-left px-2.5 py-2 rounded-md flex items-center justify-between transition ${
+      {!isFold && (book.style.toc.enabled ? (
+        <div
+          className={`group rounded-md flex items-center gap-1 pr-1 transition ${
             spread === 0 ? 'bg-stone-100 font-medium' : 'hover:bg-stone-50 text-stone-600'
           }`}
         >
-          <span className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-sky-500" />
-            {book.style.toc.versoBlank ? '目录与留白页' : '目录页'}
+          <button
+            onClick={() => onGoSpread(0, 'pointer')}
+            className="flex-1 min-w-0 text-left px-2.5 py-2 flex items-center justify-between"
+          >
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-sky-500" />
+              {book.style.toc.versoBlank ? '目录与留白页' : '目录页'}
+            </span>
+            <span className="font-mono text-[11px] text-stone-400">{book.style.toc.versoBlank ? 'p.1–2' : 'p.1'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onToggleToc(false)}
+            title="隐藏目录页（可随时恢复）"
+            className="p-1 rounded text-stone-300 hover:text-red-600 hover:bg-red-50 opacity-0 group-hover:opacity-100 focus:opacity-100 transition shrink-0"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      ) : (
+        <label className="flex items-center justify-between px-2.5 py-1.5 rounded-md border border-dashed border-stone-200 text-stone-500 hover:text-stone-800 hover:bg-stone-50 cursor-pointer transition">
+          <span>目录页已隐藏</span>
+          <span className="flex items-center gap-1.5 text-[11px]">
+            <input
+              type="checkbox"
+              checked={false}
+              onChange={(e) => onToggleToc(e.target.checked)}
+              className="accent-stone-900"
+            />
+            保留目录页
           </span>
-          <span className="font-mono text-[11px] text-stone-400">{book.style.toc.versoBlank ? 'p.1–2' : 'p.1'}</span>
-        </button>
-      )}
+        </label>
+      ))}
 
       <div ref={listRef} className="space-y-1">
         {book.chapterOrder.map((chId, chIdx) => {

@@ -1013,7 +1013,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f4f3ef] text-[#1c1b19]">
+    <div className="min-h-screen lg:h-dvh lg:overflow-hidden flex flex-col bg-[#f4f3ef] text-[#1c1b19]">
       {/* 极简顶栏 */}
       <header className="min-h-12 bg-white border-b border-stone-200 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 sticky top-0 z-40">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -1239,7 +1239,7 @@ export default function App() {
         {leftDrawer && (
           <aside
             ref={drawerRef}
-            className="w-full lg:w-64 bg-white border-b lg:border-b-0 lg:border-r border-stone-200 p-4 flex flex-col gap-3 shrink-0 z-30"
+            className="w-full lg:w-64 lg:h-full bg-white border-b lg:border-b-0 lg:border-r border-stone-200 p-4 flex flex-col gap-3 shrink-0 z-30 min-h-0"
           >
             <div className="flex items-center justify-between pb-2 border-b border-stone-200 gap-2">
               <div className="flex items-center gap-1 rounded-md bg-stone-100 p-0.5 text-xs">
@@ -1354,6 +1354,11 @@ export default function App() {
                   onOpenIllustration={(target) => {
                     setIllustrationTarget(target);
                   }}
+                  onToggleToc={(enabled) => {
+                    store.updateStyle((s) => { s.toc.enabled = enabled; });
+                    if (!enabled) setSpread(0);
+                    notify(enabled ? '已恢复书前目录页' : '已隐藏书前目录页（可随时恢复）');
+                  }}
                   onRemoveIllustration={(chId, blkId) => {
                     const chBlocks = blocksMap[chId] ?? [];
                     store.setChapterBlocks(chId, chBlocks.filter((b) => b.id !== blkId));
@@ -1391,8 +1396,8 @@ export default function App() {
         )}
 
         {/* 中央画布：4 档互斥编辑模式（共用滑动胶囊）+ 完整交互双页舞台 */}
-        <main className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6 min-w-0">
-          <div className="mb-4 flex flex-wrap items-center justify-center gap-2.5">
+        <main className="flex-1 lg:h-full lg:overflow-y-auto flex flex-col items-center justify-center p-4 sm:p-6 min-w-0">
+          <div className="mb-4 flex flex-wrap items-center justify-center gap-2.5 min-h-[30px]">
             <div
               ref={modeGroupRef}
               data-tour="modes"
@@ -1418,7 +1423,9 @@ export default function App() {
                 </button>
               ))}
             </div>
-            <span className="text-xs text-stone-500">{EDIT_MODES.find((m) => m.id === mode)?.hint}</span>
+            <span className="text-xs text-stone-500 truncate max-w-[380px]" title={EDIT_MODES.find((m) => m.id === mode)?.hint}>
+              {EDIT_MODES.find((m) => m.id === mode)?.hint}
+            </span>
             <output aria-label="全书字数" className="text-xs tabular-nums text-stone-600"
               title="正文与书信：汉字逐字计算，其他连续字母或数字按词计算。">
               全书 {wordCounts.total.toLocaleString('zh-CN')} 字
@@ -1463,7 +1470,7 @@ export default function App() {
         {/* 右侧全参数微调栏（4 Tab 共用滑动胶囊） */}
         <aside
           data-tour="inspector"
-          className="w-full lg:w-[316px] bg-white border-t lg:border-t-0 lg:border-l border-stone-200 p-4 flex flex-col gap-3.5 shrink-0 overflow-y-auto overflow-x-hidden text-xs"
+          className="w-full lg:w-[316px] lg:h-full bg-white border-t lg:border-t-0 lg:border-l border-stone-200 p-4 flex flex-col gap-3.5 shrink-0 overflow-y-auto overflow-x-hidden text-xs"
         >
           <div
             ref={tabGroupRef}
