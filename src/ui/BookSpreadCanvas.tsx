@@ -23,8 +23,8 @@ import {
   type EditPosition,
   type FormatSelection,
 } from './book/ParagraphEditor';
-import { footnoteMark } from '../core/text/inlineMarkdown';
-import { renderInlineSliceToHtml } from '../core/text/inlineMarkdown';
+import { footnoteMark, renderInlineSliceToHtml } from '../core/text/inlineMarkdown';
+import { InlineMarkdownSlice, type InlineRenderStyle } from './book/inlineDom';
 import { PageGuides } from './book/PageGuides';
 import { usePageTurn, type PageTurnSignal } from './book/usePageTurn';
 
@@ -128,23 +128,30 @@ export function BookSpreadCanvas({
   const effectiveParaGap = liveDragParaGap ?? book.style.typography.paragraphGapPt;
   const effectiveBreakGap = liveDragBreakGap ?? book.style.typography.sceneBreakGapPt;
 
-  const formatInlineCollapsed = useCallback(
-    (fullRaw: string, bodyPx: number, sliceStart = 0, sliceEnd = fullRaw.length) => {
+  const buildInlineRenderStyle = useCallback(
+    (px: number): InlineRenderStyle => {
       const r = book.style.roles;
-      return renderInlineSliceToHtml(fullRaw, sliceStart, sliceEnd, {
-        bodyPx,
+      return {
+        bodyPx: px,
         strongClass: getFontCssClass(r.bodyStrong.fontId, allFonts),
         strongScaleEm: r.bodyStrong.fontSizePt / r.body.fontSizePt,
         strongWeight: r.bodyStrong.fontWeight,
-        // 颜色来自样式/模板，只允许 #hex，避免把任意字符串拼进 style 属性
         strongColor: safeColor(r.bodyStrong.color, '#1c1b19'),
         accentColor: safeColor(book.style.typography.accentColor, '#9a3412'),
         showFootnote: book.style.headerFooter.showFootnote,
         footnoteStyle: book.style.headerFooter.footnoteStyle,
-        escapeHtml,
-      });
+      };
     },
     [allFonts, book.style.headerFooter.footnoteStyle, book.style.headerFooter.showFootnote, book.style.roles, book.style.typography.accentColor],
+  );
+
+  const formatInlineCollapsed = useCallback(
+    (fullRaw: string, bodyPx: number, sliceStart = 0, sliceEnd = fullRaw.length) =>
+      renderInlineSliceToHtml(fullRaw, sliceStart, sliceEnd, {
+        ...buildInlineRenderStyle(bodyPx),
+        escapeHtml,
+      }),
+    [buildInlineRenderStyle],
   );
 
   // Use layout width so an in-flight transform never changes text pagination.
@@ -1076,8 +1083,9 @@ export function BookSpreadCanvas({
                 textAlign: r.quote.align,
                 whiteSpace: 'pre-wrap',
               }}
-              dangerouslySetInnerHTML={{ __html: formatInlineCollapsed(item.raw, quotePx) }}
-            />
+            >
+              <InlineMarkdownSlice raw={item.raw} styleOpts={buildInlineRenderStyle(quotePx)} />
+            </div>
           </div>
         );
       }
@@ -1102,7 +1110,9 @@ export function BookSpreadCanvas({
           }}
         >
           {deleteBtn}
-          <div dangerouslySetInnerHTML={{ __html: formatInlineCollapsed(item.raw, quotePx) }} />
+          <div>
+            <InlineMarkdownSlice raw={item.raw} styleOpts={buildInlineRenderStyle(quotePx)} />
+          </div>
           {item.signature && <div className="text-right mt-1">{item.signature}</div>}
           {item.date && <div className="text-right opacity-70 text-[0.9em]">{item.date}</div>}
         </div>
@@ -1254,7 +1264,7 @@ export function BookSpreadCanvas({
           onSelectWholeParagraph={setWholeSelected}
           onNavigateSlice={handleNavigateSlice}
           onFormatExternal={applyFormat}
-          html={formatInlineCollapsed(liveParagraph.raw, bodyPx, item.sliceStart, item.sliceEnd)}
+          renderOpts={buildInlineRenderStyle(bodyPx)}
           onCommit={(next, target) => {
             pendingPosition.current = target ?? null;
             onUpdateChapterBlocks(item.chapterId, next);

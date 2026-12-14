@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type RefObject } from 'react';
 import type { ContentBlock } from '../../core/schema/types';
 import { keepParagraphDraft, recoverParagraphDraft } from './paragraphDraft';
+import { renderInlineSliceToFragment, type InlineRenderStyle } from './inlineDom';
 
 export interface EditPosition {
   chapterId: string;
@@ -77,7 +78,7 @@ interface Props {
   raw: string;
   start: number;
   end: number;
-  html: string;
+  renderOpts: InlineRenderStyle;
   editable: boolean;
   isWholeSelected: boolean;
   className: string;
@@ -102,7 +103,7 @@ export function ParagraphEditor({
   raw,
   start,
   end,
-  html,
+  renderOpts,
   editable,
   isWholeSelected,
   className,
@@ -134,13 +135,13 @@ export function ParagraphEditor({
     const el = ref.current;
     if (!el) return;
     if (!editing.current) {
-      el.innerHTML = html;
+      el.replaceChildren(renderInlineSliceToFragment(raw, start, end, renderOpts));
     } else if (!composing.current) {
       if (el.textContent !== fragment || el.childElementCount > 0) {
         el.textContent = fragment;
       }
     }
-  }, [html, editable, fragment]);
+  }, [raw, start, end, renderOpts, editable, fragment]);
 
   function clearTimer() {
     if (reflowTimer.current !== null) {
@@ -174,7 +175,7 @@ export function ParagraphEditor({
     formatRef.current = null;
     keepParagraphDraft(key, storedRaw, storedRaw);
     if (el && restoreHtml) {
-      el.innerHTML = html;
+      el.replaceChildren(renderInlineSliceToFragment(raw, start, end, renderOpts));
     }
   }
 
@@ -291,7 +292,9 @@ export function ParagraphEditor({
         if (transferringFocusRef.current) {
           clearTimer();
           editing.current = false;
-          if (ref.current) ref.current.innerHTML = html;
+          if (ref.current) {
+            ref.current.replaceChildren(renderInlineSliceToFragment(raw, start, end, renderOpts));
+          }
           return;
         }
         if (editing.current) {
