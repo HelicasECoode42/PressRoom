@@ -12,6 +12,7 @@ import type {
   BookStyle,
   CanvasEditMode,
   ChapterMeta,
+  ColophonConfig,
   ContentBlock,
   CoverMockupConfig,
   DecorationLayer,
@@ -208,6 +209,7 @@ interface PressState {
   toggleAnthology: (enabled: boolean) => void;
   updateBookMeta: (patch: Partial<BookProject['meta']>) => void;
   updateBookCover: (patch: Partial<CoverMockupConfig>) => void;
+  updateBookColophon: (patch: Partial<ColophonConfig>) => void;
   updateChapterMeta: (chapterId: string, patch: Partial<ChapterMeta>) => void;
   addChapter: () => Promise<string | null>;
   deleteChapter: (chapterId: string) => Promise<boolean>;
@@ -634,6 +636,26 @@ export const usePressStore = create<PressState>()(
               offsetY: 0,
             };
             b.cover = { ...base, ...patch };
+            b.updatedAt = Date.now();
+          }
+        });
+        persistActiveBook();
+      },
+
+      updateBookColophon: (patch) => {
+        set((d) => {
+          const b = d.books.find((x) => x.id === d.activeBookId);
+          if (b) {
+            const base: ColophonConfig = b.colophon ?? {
+              enabled: false,
+              placement: 'toc-verso',
+              layout: 'minimal',
+              heading: '刊本信息',
+              subtitle: 'STAFF',
+              rows: [],
+              notice: '',
+            };
+            b.colophon = { ...base, ...patch };
             b.updatedAt = Date.now();
           }
         });

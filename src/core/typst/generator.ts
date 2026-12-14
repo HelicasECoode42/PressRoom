@@ -1,6 +1,7 @@
 import { illustrationBox } from '../grid/illustration';
 import { calculateGridMetrics } from '../grid/gridCalculator';
 import { computeFoldSideLayout } from '../grid/foldLayout';
+import { getVisibleColophonRows } from '../print/colophon';
 import { chapterAuthor } from '../text/chapterAuthor';
 import { BUILTIN_FONTS } from '../style/presets';
 import type { BookProject, ContentBlock, DecorationLayer, PageScopeRule } from '../schema/types';
@@ -379,6 +380,89 @@ export function generateTypstSource(
     lines.push(`#colbreak()`);
   }
 
+  const buildColophonPageTypst = (): string[] => {
+    const colophon = project.colophon;
+    if (!colophon?.enabled || grid.isFold) return [];
+    const rows = getVisibleColophonRows(colophon);
+    const isMinimal = colophon.layout === 'minimal';
+    const isSidebar = colophon.layout === 'sidebar';
+    const rowPt = Math.max(8, style.roles.quote.fontSizePt);
+    const titlePt = Math.max(11, +(style.roles.quote.fontSizePt * 1.35).toFixed(1));
+    const subPt = Math.max(6.8, +(style.roles.quote.fontSizePt * 0.78).toFixed(1));
+    const noticePt = Math.max(7.2, style.roles.footnote.fontSizePt);
+    const accent = style.typography.accentColor;
+
+    const gridRows = rows.map((row) => {
+      const lbl = escapeTypstText(isSidebar ? row.label : `${row.label}：`);
+      const val = escapeTypstText(row.value);
+      return `      text(fill: rgb("${style.roles.quote.color}").lighten(15%))[${lbl}], [${val}],`;
+    });
+
+    const inner: string[] = [
+      `  #set par(first-line-indent: 0em, justify: false)`,
+      `  #v(1fr)`,
+      isMinimal ? `  #align(center)[#block(width: 82%)[` : `  #block(width: 100%)[`,
+    ];
+
+    if (colophon.subtitle) {
+      inner.push(
+        `    #align(${isMinimal ? 'center' : 'left'})[#text(font: ${headerFontTuple}, size: ${subPt}pt, tracking: 0.26em, fill: rgb("${accent}"))[${escapeTypstText(colophon.subtitle.toUpperCase())}]]`,
+      );
+    }
+    if (colophon.heading) {
+      inner.push(
+        `    #align(${isMinimal ? 'center' : 'left'})[#text(font: ${titleFontTuple}, size: ${titlePt}pt, weight: "semibold", tracking: 0.12em, fill: rgb("${style.roles.chapterTitle.color}"))[${escapeTypstText(colophon.heading)}]]`,
+      );
+    }
+    if (colophon.heading || colophon.subtitle) {
+      inner.push(`    #v(${isMinimal ? '5mm' : '4mm'})`);
+    }
+
+    if (gridRows.length > 0) {
+      const gridExpr = [
+        `    #set text(font: ${quoteFontTuple}, size: ${rowPt}pt, fill: rgb("${style.roles.quote.color}"))`,
+        `    #grid(columns: (auto, 1fr), column-gutter: 4.5mm, row-gutter: 2.2mm, align: (left + top, left + top),`,
+        ...gridRows,
+        `    )`,
+      ];
+      if (isSidebar) {
+        inner.push(
+          `    #block(width: 100%, inset: (left: 3.5mm, y: 1mm), stroke: (left: 1.4pt + rgb("${accent}")))[`,
+          ...gridExpr.map((l) => `  ${l}`),
+          `    ]`,
+        );
+      } else {
+        inner.push(...gridExpr);
+      }
+    }
+
+    if (colophon.notice) {
+      const noticeEsc = escapeTypstText(colophon.notice).replace(/\r?\n/g, ' \\\n      ');
+      inner.push(`    #v(6mm)`);
+      if (colophon.layout === 'ruled') {
+        inner.push(`    #line(length: 100%, stroke: 0.55pt + rgb("${accent}").lighten(30%))`, `    #v(3.5mm)`);
+      }
+      inner.push(
+        `    #align(${isMinimal ? 'center' : 'left'})[#text(font: ${quoteFontTuple}, size: ${noticePt}pt, fill: rgb("${style.roles.quote.color}").lighten(18%))[${noticeEsc}]]`,
+      );
+    }
+
+    inner.push(isMinimal ? `  ]]` : `  ]`, `  #v(1fr)`);
+
+    return [
+      `#page(columns: 1, header: none, footer: none, background: ${frontBg}, foreground: ${frontFg})[`,
+      ...inner,
+      `]`,
+    ];
+  };
+
+  const colophonUsesTocVerso =
+    !grid.isFold &&
+    project.colophon?.enabled === true &&
+    project.colophon.placement === 'toc-verso' &&
+    style.toc.enabled &&
+    style.toc.versoBlank;
+
   // 目录页（N 折页模式下跳过独立书册目录页）
   if (style.toc.enabled && !grid.isFold) {
     lines.push(
@@ -426,8 +510,17 @@ export function generateTypstSource(
       `]`,
     );
     if (style.toc.versoBlank) {
-      lines.push(`#page(header: none, footer: none, background: none, foreground: none)[]`);
+      if (colophonUsesTocVerso) {
+        lines.push(...buildColophonPageTypst());
+      } else {
+        lines.push(`#page(header: none, footer: none, background: none, foreground: none)[]`);
+      }
     }
+  }
+
+  // 刊本信息 / Staff 页：未启用目录背面时，置于第一章之前
+  if (!grid.isFold && project.colophon?.enabled && project.colophon.placement === 'toc-verso' && !colophonUsesTocVerso) {
+    lines.push(...buildColophonPageTypst());
   }
 
   // 正文章节（不发全局 #set align，避免正文对齐污染章标题/小节/引文等独立角色）
@@ -692,6 +785,11 @@ export function generateTypstSource(
         }
       }
     }
+  }
+
+  // 刊本信息 / Staff 页置于全书最末（版权页）
+  if (!grid.isFold && project.colophon?.enabled && project.colophon.placement === 'back-matter') {
+    lines.push(...buildColophonPageTypst());
   }
 
   // 末尾补白页（用于骑马钉凑 4 的倍数或胶装凑偶数页，无页眉页码）

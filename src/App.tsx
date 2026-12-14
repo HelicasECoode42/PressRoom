@@ -77,6 +77,7 @@ import { ModalShell } from './ui/ModalShell';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { ImportModal } from './ui/ImportModal';
 import { IllustrationModal, type IllustrationDraft } from './ui/IllustrationModal';
+import { ColophonModal } from './ui/ColophonModal';
 import { OnboardingModal } from './ui/OnboardingModal';
 import { TemplateVaultModal } from './ui/TemplateVaultModal';
 import { EASE_OUT, animateSharedPill, getMotionDuration, prefersReducedMotion } from './ui/motion';
@@ -140,6 +141,7 @@ export default function App() {
   const [importOpen, setImportOpen] = useState(false);
   const [importAnchor, setImportAnchor] = useState<DOMRect | null>(null);
   const [coverOpen, setCoverOpen] = useState(false);
+  const [colophonOpen, setColophonOpen] = useState(false);
   const [foldModalOpen, setFoldModalOpen] = useState(false);
   const [illustrationTarget, setIllustrationTarget] = useState<{
     chapterId: string;
@@ -1376,6 +1378,7 @@ export default function App() {
                     if (!enabled) setSpread(0);
                     notify(enabled ? '已恢复书前目录页' : '已隐藏书前目录页（可随时恢复）');
                   }}
+                  onOpenColophon={() => setColophonOpen(true)}
                   onRemoveIllustration={(chId, blkId) => {
                     const chBlocks = blocksMap[chId] ?? [];
                     store.setChapterBlocks(chId, chBlocks.filter((b) => b.id !== blkId));
@@ -2339,6 +2342,14 @@ export default function App() {
         spec={printSpec}
         onUpdateCover={(patch) => store.updateBookCover(patch)}
         onClose={() => setCoverOpen(false)}
+        onNotify={notify}
+      />
+      <ColophonModal
+        open={colophonOpen}
+        book={activeBook}
+        blocksMap={blocksMap}
+        onUpdateColophon={(patch) => store.updateBookColophon(patch)}
+        onClose={() => setColophonOpen(false)}
         onNotify={notify}
       />
       <IllustrationModal

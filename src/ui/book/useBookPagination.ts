@@ -47,6 +47,7 @@ export interface PaginatedPage {
   isBlankPad?: boolean;
   isIllustrationPage?: boolean;
   isMetadataPage?: boolean;
+  isColophonPage?: boolean;
   hideHeader?: boolean;
   masterClass: PageMasterClass;
   heading?: PaginatedItem;
@@ -150,6 +151,28 @@ export function useBookPagination(
         chapterTags: [],
         isChapterStart: true,
         isBlankPad: true,
+        masterClass: 'front-toc',
+        columns: Array.from({ length: colCount }, () => []),
+      });
+    }
+
+    // 刊本信息 / Staff 页：若目录背面不可用，作为独立前页置于正文第一章之前
+    const colophon = book.colophon;
+    const colophonUsesTocVerso =
+      !grid.isFold &&
+      colophon?.enabled === true &&
+      colophon.placement === 'toc-verso' &&
+      book.style.toc.enabled &&
+      book.style.toc.versoBlank;
+    if (!grid.isFold && colophon?.enabled && colophon.placement === 'toc-verso' && !colophonUsesTocVerso) {
+      nextPages.push({
+        pageNumber: startOffsetPage + nextPages.length,
+        chapterId: '__colophon__',
+        chapterTitle: colophon.heading || '刊本信息',
+        chapterTags: [],
+        isChapterStart: true,
+        isColophonPage: true,
+        hideHeader: true,
         masterClass: 'front-toc',
         columns: Array.from({ length: colCount }, () => []),
       });
@@ -537,6 +560,25 @@ export function useBookPagination(
     }
 
     if (curPage) nextPages.push(curPage);
+    // 刊本信息 / Staff 页置于全书最末（版权页）
+    if (!grid.isFold && colophon?.enabled && colophon.placement === 'back-matter') {
+      if (curPage) {
+        nextPages.push(curPage);
+        curPage = null;
+      }
+      nextPages.push({
+        pageNumber: startOffsetPage + nextPages.length,
+        chapterId: '__colophon__',
+        chapterTitle: colophon.heading || '刊本信息',
+        chapterTags: [],
+        isChapterStart: true,
+        isColophonPage: true,
+        hideHeader: true,
+        masterClass: 'back-matter',
+        columns: Array.from({ length: colCount }, () => []),
+      });
+    }
+
     const trailingBlanks = !grid.isFold ? Math.max(0, Math.min(8, book.style.paper.trailingBlankPages ?? 0)) : 0;
     for (let i = 0; i < trailingBlanks; i++) {
       const pageNumber = startOffsetPage + nextPages.length;
@@ -592,6 +634,7 @@ export function useBookPagination(
     book.style.typography,
     book.style.headerFooter.showFootnote,
     book.style.toc,
+    book.colophon,
     formatInlineCollapsed,
     grid.columns,
     grid.foldPanels,

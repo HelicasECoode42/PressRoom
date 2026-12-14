@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { illustrationBox } from '../core/grid/illustration';
 import { calculateGridMetrics } from '../core/grid/gridCalculator';
 import { computeFoldSideLayout } from '../core/grid/foldLayout';
+import { getVisibleColophonRows } from '../core/print/colophon';
 import { pageViews } from '../core/grid/pageViews';
 import { matchesPageScope } from '../core/style/presets';
 import type {
@@ -768,6 +769,10 @@ export function BookSpreadCanvas({
       );
     }
 
+    if (pageObj.isColophonPage) {
+      return renderColophonPage(isRight, pageObj.pageNumber, pageObj.masterClass);
+    }
+
     const headY = +((grid.bleedMm + Math.max(7, book.style.margins.topMm - 11)) * mm).toFixed(1);
     const footY = +((grid.bleedMm + Math.max(6, book.style.margins.bottomMm - 12)) * mm).toFixed(1);
     const headerText = isRight
@@ -1446,6 +1451,108 @@ export function BookSpreadCanvas({
     );
   };
 
+  // 刊本信息 / Staff 页渲染（与 Typst 1:1 同步，3 套原创极简版式）
+  const renderColophonPage = (isRight: boolean, pageNum = 2, masterClass: PageMasterClass = 'front-toc') => {
+    const colophon = book.colophon;
+    if (!colophon) return null;
+    const rows = getVisibleColophonRows(colophon);
+    const r = book.style.roles;
+    const inner = (insideBleedMm + book.style.margins.insideMm) * mm;
+    const outer = (outsideBleedMm + book.style.margins.outsideMm) * mm;
+    const mirrored = book.style.margins.mirrorOddEven;
+    const boxL = !mirrored || isRight ? inner : outer;
+    const boxR = !mirrored || isRight ? outer : inner;
+    const boxT = +((grid.bleedMm + book.style.margins.topMm) * mm).toFixed(2);
+    const boxB = +((grid.bleedMm + book.style.margins.bottomMm) * mm).toFixed(2);
+    const textFontClass = getFontCssClass(r.quote.fontId, allFonts);
+    const headingFontClass = getFontCssClass(r.chapterTitle.fontId, allFonts);
+    const rowPx = +(Math.max(8, r.quote.fontSizePt) * 0.352778 * mm).toFixed(2);
+    const titlePx = +(Math.max(11, r.quote.fontSizePt * 1.35) * 0.352778 * mm).toFixed(2);
+    const subPx = +(Math.max(6.8, r.quote.fontSizePt * 0.78) * 0.352778 * mm).toFixed(2);
+    const noticePx = +(Math.max(7.2, r.footnote.fontSizePt) * 0.352778 * mm).toFixed(2);
+    const accent = book.style.typography.accentColor;
+
+    const isMinimal = colophon.layout === 'minimal';
+    const isSidebar = colophon.layout === 'sidebar';
+
+    return (
+      <>
+        <div
+          className={`page-inner relative z-10 h-full flex flex-col ${isMinimal ? 'justify-center items-center' : 'justify-center'}`}
+          style={{ padding: `${boxT}px ${boxR}px ${boxB}px ${boxL}px`, color: r.body.color }}
+        >
+          <div className={isMinimal ? 'w-[82%] max-w-full' : 'w-full'}>
+            {(colophon.heading || colophon.subtitle) && (
+              <div className={isMinimal ? 'mb-5 text-center' : 'mb-4'}>
+                {colophon.subtitle && (
+                  <div
+                    className="font-en-serif tracking-[0.26em] uppercase opacity-65"
+                    style={{ fontSize: `${subPx}px`, color: accent }}
+                  >
+                    {colophon.subtitle}
+                  </div>
+                )}
+                {colophon.heading && (
+                  <div
+                    className={`${headingFontClass} font-semibold tracking-[0.12em] mt-0.5`}
+                    style={{ fontSize: `${titlePx}px`, color: r.chapterTitle.color }}
+                  >
+                    {colophon.heading}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {rows.length > 0 && (
+              <div
+                className={textFontClass}
+                style={{
+                  fontSize: `${rowPx}px`,
+                  lineHeight: 1.85,
+                  color: r.quote.color,
+                  paddingLeft: isSidebar ? `${+(3.5 * mm).toFixed(1)}px` : undefined,
+                  borderLeft: isSidebar ? `1.5px solid ${accent}` : undefined,
+                  display: 'grid',
+                  gridTemplateColumns: 'auto minmax(0, 1fr)',
+                  columnGap: `${+(4.5 * mm).toFixed(1)}px`,
+                  rowGap: `${+(1.2 * mm).toFixed(1)}px`,
+                }}
+              >
+                {rows.map((row, i) => (
+                  <div key={i} className="contents">
+                    <span className="whitespace-nowrap opacity-80">
+                      {isSidebar ? row.label : `${row.label}：`}
+                    </span>
+                    <span className="min-w-0 break-words">{row.value}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {colophon.notice && (
+              <div
+                className={`${textFontClass} opacity-75`}
+                style={{
+                  marginTop: `${+(6 * mm).toFixed(1)}px`,
+                  paddingTop: colophon.layout === 'ruled' ? `${+(4 * mm).toFixed(1)}px` : undefined,
+                  borderTop: colophon.layout === 'ruled' ? `0.6px solid ${accent}88` : undefined,
+                  fontSize: `${noticePx}px`,
+                  lineHeight: 1.65,
+                  textAlign: isMinimal ? 'center' : 'left',
+                  whiteSpace: 'pre-wrap',
+                }}
+              >
+                {colophon.notice}
+              </div>
+            )}
+          </div>
+        </div>
+        {renderDecorNodes(pageNum, masterClass)}
+        {renderGuides(isRight)}
+      </>
+    );
+  };
+
   // 目录页渲染
   const renderTocPage = () => {
     const fItem = +(3.4 * mm).toFixed(2);
@@ -1672,16 +1779,20 @@ export function BookSpreadCanvas({
               style={{ aspectRatio: pageAspect, background: book.style.paper.paperBgPreview }}
             >
               {singlePage ? null : showingToc ? (
-                <>
-                  <div
-                    className="page-inner relative z-10 h-full flex items-center justify-center tracking-[0.25em] text-[#bcb7ae] font-serif-sc"
-                    style={{ fontSize: `${+(7.6 * 0.352778 * mm).toFixed(2)}px` }}
-                  >
-                    {views.frontPages === 2 ? '留白页' : ''}
-                  </div>
-                  {renderDecorNodes(1, 'front-toc')}
-                  {renderGuides(false)}
-                </>
+                book.colophon?.enabled && book.colophon.placement === 'toc-verso' && views.frontPages === 2 ? (
+                  renderColophonPage(false, 2, 'front-toc')
+                ) : (
+                  <>
+                    <div
+                      className="page-inner relative z-10 h-full flex items-center justify-center tracking-[0.25em] text-[#bcb7ae] font-serif-sc"
+                      style={{ fontSize: `${+(7.6 * 0.352778 * mm).toFixed(2)}px` }}
+                    >
+                      {views.frontPages === 2 ? '留白页' : ''}
+                    </div>
+                    {renderDecorNodes(1, 'front-toc')}
+                    {renderGuides(false)}
+                  </>
+                )
               ) : (
                 renderBodyPage(pageL, false)
               )}
@@ -1692,8 +1803,13 @@ export function BookSpreadCanvas({
               className="page-sheet page-right"
               style={{ aspectRatio: pageAspect, background: book.style.paper.paperBgPreview }}
             >
-              {singleBlank ? <div className="grid h-full place-items-center text-stone-400">留白页</div>
-                : showingToc ? renderTocPage() : singlePage
+              {singleBlank ? (
+                book.colophon?.enabled && book.colophon.placement === 'toc-verso' ? (
+                  renderColophonPage(false, 2, 'front-toc')
+                ) : (
+                  <div className="grid h-full place-items-center text-stone-400">留白页</div>
+                )
+              ) : showingToc ? renderTocPage() : singlePage
                   ? renderBodyPage(pageL, (pageL?.pageNumber ?? 1) % 2 === 1) : renderBodyPage(pageR, true)}
             </div>
           </div>

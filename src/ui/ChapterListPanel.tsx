@@ -27,6 +27,7 @@ interface Props {
   onOpenIllustration: (target: { chapterId: string; blockId?: string }, anchorRect?: DOMRect | null) => void;
   onRemoveIllustration: (chapterId: string, blockId: string) => void;
   onToggleToc: (enabled: boolean) => void;
+  onOpenColophon: () => void;
 }
 
 export function ChapterListPanel({
@@ -51,6 +52,7 @@ export function ChapterListPanel({
   onOpenIllustration,
   onRemoveIllustration,
   onToggleToc,
+  onOpenColophon,
 }: Props) {
   const [dragChapterIdx, setDragChapterIdx] = useState<number | null>(null);
   const [dropChapterIdx, setDropChapterIdx] = useState<number | null>(null);
@@ -136,6 +138,32 @@ export function ChapterListPanel({
           </span>
         </label>
       ))}
+
+      {!isFold && (
+        <button
+          type="button"
+          onClick={onOpenColophon}
+          className="w-full text-left px-2.5 py-1.5 rounded-md border border-stone-200 bg-stone-50/70 hover:bg-stone-100 flex items-center justify-between transition text-[11px]"
+        >
+          <span className="flex items-center gap-1.5 text-stone-700 font-medium">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                book.colophon?.enabled ? 'bg-emerald-500' : 'bg-stone-300'
+              }`}
+            />
+            刊本信息 / Staff 页
+          </span>
+          <span className="text-[10px] text-stone-500">
+            {book.colophon?.enabled
+              ? book.colophon.placement === 'back-matter'
+                ? '书末版权页'
+                : book.style.toc.enabled && book.style.toc.versoBlank
+                  ? '目录背面'
+                  : '正文前页'
+              : '未启用'}
+          </span>
+        </button>
+      )}
 
       <div ref={listRef} className="space-y-1">
         {book.chapterOrder.map((chId, chIdx) => {

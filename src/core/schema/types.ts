@@ -181,6 +181,24 @@ export interface BookSnapshot {
   decorLayers: DecorationLayer[];
 }
 
+export type ColophonLayout = 'minimal' | 'ruled' | 'sidebar';
+export type ColophonPlacement = 'toc-verso' | 'back-matter';
+
+export interface ColophonRow {
+  label: string;
+  value: string;
+}
+
+export interface ColophonConfig {
+  enabled: boolean;
+  placement: ColophonPlacement;
+  layout: ColophonLayout;
+  heading: string;
+  subtitle?: string;
+  rows: ColophonRow[];
+  notice: string;
+}
+
 export interface CoverMockupConfig {
   mode: 'split' | 'full-spread';
   frontAssetId?: string;
@@ -220,6 +238,8 @@ export interface BookProject {
   snapshots: BookSnapshot[];
   /** 轻量封面/封底/背景导入与三视图预览配置（不做复杂封面排版） */
   cover?: CoverMockupConfig;
+  /** 刊本信息 / Staff 页配置（可置于目录背面或全书最末，与插图画师自动联动） */
+  colophon?: ColophonConfig;
   /** 软删除时间戳：进入回收站的书不再出现在书架，可恢复或彻底删除 */
   trashedAt?: number;
 }

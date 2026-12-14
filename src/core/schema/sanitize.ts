@@ -3,6 +3,7 @@ import type {
   BookProject,
   BookStyle,
   ChapterMeta,
+  ColophonConfig,
   ContentBlock,
   CoverMockupConfig,
   DecorationLayer,
@@ -363,6 +364,26 @@ function sanitizeChapter(raw: unknown, key: string): ChapterMeta | null {
   };
 }
 
+function sanitizeColophonConfig(raw: unknown): ColophonConfig | undefined {
+  if (!isPlain(raw)) return undefined;
+  const rowsIn = Array.isArray(raw.rows) ? raw.rows.slice(0, 24) : [];
+  const rows = rowsIn
+    .filter(isPlain)
+    .map((r) => ({
+      label: safeText(r.label, '', 40),
+      value: safeText(r.value, '', 200),
+    }));
+  return {
+    enabled: raw.enabled === true,
+    placement: raw.placement === 'back-matter' ? 'back-matter' : 'toc-verso',
+    layout: raw.layout === 'ruled' ? 'ruled' : raw.layout === 'sidebar' ? 'sidebar' : 'minimal',
+    heading: safeText(raw.heading, '', 80),
+    subtitle: typeof raw.subtitle === 'string' ? safeText(raw.subtitle, '', 60) : '',
+    rows,
+    notice: safeText(raw.notice, '', 400),
+  };
+}
+
 function sanitizeCoverConfig(raw: unknown): CoverMockupConfig | undefined {
   if (!isPlain(raw)) return undefined;
   const optId = (v: unknown) => (typeof v === 'string' && SAFE_ID.test(v) ? v : undefined);
@@ -427,6 +448,7 @@ export function sanitizeProject(raw: unknown): BookProject | null {
     decorLayers: sanitizeDecorLayers(raw.decorLayers),
     snapshots: [],
     ...(raw.cover ? { cover: sanitizeCoverConfig(raw.cover) } : {}),
+    ...(raw.colophon ? { colophon: sanitizeColophonConfig(raw.colophon) } : {}),
     ...(typeof raw.trashedAt === 'number' ? { trashedAt: raw.trashedAt } : {}),
   };
 }
