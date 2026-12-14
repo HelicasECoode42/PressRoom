@@ -97,6 +97,7 @@ const blockSchema = z
     id: z.string().min(1).max(160),
     type: z.enum(['paragraph', 'section', 'scene-break', 'letter', 'poem', 'image']),
     raw: z.string(),
+    footnotes: z.record(z.string(), z.string()).optional(),
     number: z.string().max(64).optional(),
     title: z.string().max(400).optional(),
     signature: z.string().max(400).optional(),

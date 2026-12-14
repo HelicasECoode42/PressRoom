@@ -464,7 +464,7 @@ export function generateTypstSource(
     })();
 
     const renderLetterBlock = (blk: ContentBlock): string[] => {
-      const letterBody = renderInlineToTypst(blk.raw, { showFootnote: style.headerFooter.showFootnote }).replace(/\r?\n/g, ' \\\n  ');
+      const letterBody = renderInlineToTypst(blk.raw, { showFootnote: style.headerFooter.showFootnote, footnoteStyle: style.headerFooter.footnoteStyle, footnotes: blk.footnotes }).replace(/\r?\n/g, ' \\\n  ');
       if (blk.title === 'AO3-META') {
         const metaSizePt = Math.max(7, +(style.roles.quote.fontSizePt * 0.86).toFixed(1));
         const rows = blk.raw
@@ -599,7 +599,7 @@ export function generateTypstSource(
       } else if (blk.type === 'poem') {
         const poemBody = blk.raw
           .split(/\r?\n/)
-          .map((line) => renderInlineToTypst(line, { showFootnote: style.headerFooter.showFootnote }))
+          .map((line) => renderInlineToTypst(line, { showFootnote: style.headerFooter.showFootnote, footnoteStyle: style.headerFooter.footnoteStyle, footnotes: blk.footnotes }))
           .join(' \\\n  ');
         lines.push(
           `#pad(left: 1.5em, right: 1.5em, top: 6pt, bottom: 6pt)[`,
@@ -658,6 +658,7 @@ export function generateTypstSource(
       } else if (blk.type === 'paragraph') {
         const paraContent = renderInlineToTypst(blk.raw, {
           showFootnote: style.headerFooter.showFootnote,
+          footnotes: blk.footnotes, footnoteStyle: style.headerFooter.footnoteStyle,
           strongColor: style.roles.bodyStrong.color,
           strongFont: strongFontTuple,
           strongWeight: mapTypstWeight(style.roles.bodyStrong.fontWeight),

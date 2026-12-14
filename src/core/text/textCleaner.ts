@@ -167,6 +167,10 @@ export function splitMarkdownToChapters(
 ): Array<{ title: string; blocks: ContentBlock[] }> {
   const joinHardWraps = options.joinHardWraps === true;
   const lines = rawText.replace(/\r\n/g, '\n').split('\n');
+  const definitions = new Map<string, string>();
+  const chapterNotes = new Map<ContentBlock[], Map<string, string>>();
+  let localNotes = new Map<string, string>();
+  const references = new Set([...rawText.matchAll(/\[\^(\d+)\](?!:)/g)].map(m => m[1]));
   const chapters: Array<{ title: string; blocks: ContentBlock[] }> = [];
   let curTitle = fallbackTitle;
   let curBlocks: ContentBlock[] = [];
@@ -195,6 +199,7 @@ export function splitMarkdownToChapters(
     flushAll();
     if (curBlocks.length > 0) {
       chapters.push({ title: curTitle, blocks: curBlocks });
+      chapterNotes.set(curBlocks, localNotes);
     }
   };
 
@@ -203,6 +208,14 @@ export function splitMarkdownToChapters(
     if (!line) {
       // 空行是段落与引用边界，两种模式下都断开
       flushAll();
+      continue;
+    }
+
+    const definition = line.match(/^\[\^(\d+)\]:\s*(.+)$/);
+    if (definition && references.has(definition[1])) {
+      flushAll();
+      localNotes.set(definition[1], definition[2]);
+      if (!definitions.has(definition[1])) definitions.set(definition[1], definition[2]);
       continue;
     }
 
@@ -219,6 +232,7 @@ export function splitMarkdownToChapters(
     const h1 = line.match(/^#\s+(.+)$/) || line.match(/^(第[一二三四五六七八九十百千万0-9]+[章回卷节]\s*.*)$/);
     if (h1) {
       pushChapterIfNonEmpty();
+      localNotes = new Map();
       curTitle = h1[1].trim();
       curBlocks = [];
       continue;
@@ -266,6 +280,14 @@ export function splitMarkdownToChapters(
   pushChapterIfNonEmpty();
   if (chapters.length === 0) {
     chapters.push({ title: fallbackTitle, blocks: [] });
+  }
+  for (const chapter of chapters) {
+    for (const block of chapter.blocks) {
+      for (const match of block.raw.matchAll(/\[\^(\d+)\]/g)) {
+        const value = chapterNotes.get(chapter.blocks)?.get(match[1]) ?? definitions.get(match[1]);
+        if (value) (block.footnotes ??= {})[Number(match[1])] = value;
+      }
+    }
   }
   return chapters;
 }

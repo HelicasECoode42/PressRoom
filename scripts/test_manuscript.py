@@ -32,7 +32,11 @@ def run(browser):
     def ready():
         p.wait_for_selector('.book-spread')
         p.evaluate("""async () => {
-          window.S=(await import('/src/app/usePressStore.ts')).usePressStore.getState;
+          // Use the module URL loaded by Vite, including its hot-update timestamp.
+          const resources=performance.getEntriesByType('resource');
+          const url=resources.find(r=>new URL(r.name).pathname==='/src/app/usePressStore.ts').name;
+          window.S=(await import(url)).usePressStore.getState;
+          if (!S().hydrated) throw Error('Expected the canvas store: '+url);
           window.B=()=>S().books.find(b=>b.id===S().activeBookId);
           window.D=(await import('/src/infra/db.ts')).db;
           window.M=blocks=>S().importChapters([{title:'样章',blocks,wordCount:1}],true);
@@ -122,6 +126,20 @@ def run(browser):
     assert '山川江河日月星辰' * 300 in ''.join(c for c in text if c in '山川江河日月星辰')
     assert all(word in text for word in ['第一章尾注','全书尾注','叶青','林舟','潮落'])
     print('serial PDF and rendered page dimensions passed',len(printed.pages))
+    click('返回编辑')
+    E(r'''async()=>{
+      const {splitMarkdownToChapters}=await import('/src/core/text/textCleaner.ts')
+      await M(splitMarkdownToChapters('脚注引用[^7]\n\n[^7]: 真实注释','章')[0].blocks)
+    }''')
+    click('改文字')
+    expect(p.locator('.book-spread')).to_contain_text('真实注释')
+    paras.first.click()
+    p.get_by_label('脚注 7').fill('修订注释')
+    click('应用修改')
+    expect(p.locator('.book-spread')).to_contain_text('修订注释')
+    note_pdf = PdfReader(download_pdf_proof(p))
+    assert '修订注释' in ''.join(note_pdf.pages[0].extract_text().split())
+    print('footnote editing and PDF passed')
     p.close()
 
 

@@ -158,6 +158,10 @@ export interface HtmlSliceRenderOptions {
 
 const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
 
+export function footnoteMark(num: number, style: 'circled' | 'bracket') {
+  return style === 'circled' ? (CIRCLED_NUMS[num - 1] ?? '(' + num + ')') : '[' + num + ']';
+}
+
 /**
  * 基于已解析的整段 spans 渲染任意切片 [sliceStart, sliceEnd] 为安全 HTML。
  * 跨页切断成对标记时自动保留外层加粗/斜体/高亮/删除线样式。
@@ -175,10 +179,7 @@ export function renderSpansSliceToHtml(
 
     if (span.kind === 'footnote') {
       if (span.start >= sliceStart && opts.showFootnote) {
-        const mark =
-          opts.footnoteStyle === 'circled'
-            ? (CIRCLED_NUMS[span.num - 1] ?? `(${span.num})`)
-            : `[${span.num}]`;
+        const mark = footnoteMark(span.num, opts.footnoteStyle);
         parts.push(
           `<sup style="font-size:${(opts.bodyPx * 0.72).toFixed(1)}px;color:${opts.accentColor}">${mark}</sup>`,
         );

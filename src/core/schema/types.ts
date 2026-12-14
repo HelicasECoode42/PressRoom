@@ -62,6 +62,7 @@ export interface ContentBlock {
   type: BlockType;
   /** 保留原始行内标记（如 **加粗**、[^1]），用于活预览展开与逐字节保真 */
   raw: string;
+  footnotes?: Record<string, string>;
   number?: string;
   title?: string;
   signature?: string;

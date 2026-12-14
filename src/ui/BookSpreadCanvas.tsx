@@ -17,7 +17,7 @@ import { escapeHtml, getFontCssClass } from './book/previewText';
 import { safeColor } from '../core/schema/sanitize';
 import { useBookPagination, type PaginatedPage, type PaginationInfo } from './book/useBookPagination';
 import { ParagraphEditor, type EditPosition } from './book/ParagraphEditor';
-import { SAMPLE_FOOTNOTE } from '../core/text/escaper';
+import { footnoteMark } from '../core/text/inlineMarkdown';
 import { renderInlineSliceToHtml } from '../core/text/inlineMarkdown';
 import { PageGuides } from './book/PageGuides';
 import { usePageTurn, type PageTurnSignal } from './book/usePageTurn';
@@ -586,7 +586,12 @@ export function BookSpreadCanvas({
     const quoteFontClass = getFontCssClass(r.quote.fontId, allFonts);
     const quotePx = +(r.quote.fontSizePt * 0.352778 * mm).toFixed(2);
     const fnClass = getFontCssClass(r.footnote.fontId, allFonts);
-    const fnMark = book.style.headerFooter.footnoteStyle === 'circled' ? '①' : '[1]';
+    const notes = [...(pageObj.prefaceBlocks ?? []), ...pageObj.columns.flat()].flatMap(item => {
+      if (!item.raw.includes('[^')) return [];
+      const refs = blocksMap[item.chapterId]?.find(b => b.id === item.blockId)?.footnotes;
+      return Array.from(item.raw.matchAll(/\[\^(\d+)\]/g), m => Number(m[1]))
+        .filter(n => refs?.[n]).map(n => ({ mark: footnoteMark(n, book.style.headerFooter.footnoteStyle), text: refs![n] }));
+    });
 
     const renderItems = (items: PaginatedPage['columns'][number]) => items.map((item, idx) => {
     const prev = idx > 0 ? items[idx - 1] : null;
@@ -1160,14 +1165,14 @@ export function BookSpreadCanvas({
               </div>
             )}
 
-            {book.style.headerFooter.showFootnote && pageObj.hasFootnote && (
+            {book.style.headerFooter.showFootnote && notes.length > 0 && (
               <div className="pt-2 w-full">
                 <div className="w-1/3 border-t border-[#aaa] mb-1" />
                 <div
                   className={fnClass}
                   style={{ fontSize: `${footPx}px`, lineHeight: 1.45, color: r.footnote.color, fontWeight: r.footnote.fontWeight }}
                 >
-                  {fnMark} {SAMPLE_FOOTNOTE}
+                  {notes.map((note, i) => <div key={i}>{note.mark} {note.text}</div>)}
                 </div>
               </div>
             )}

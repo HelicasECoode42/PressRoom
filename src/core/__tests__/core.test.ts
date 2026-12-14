@@ -22,7 +22,10 @@ describe('PressRoom L3 Core Domain', () => {
     expect(allowsColumnBreak('……我', 1, '…', '…')).toBe(false);
     expect(allowsColumnBreak('文字……', 2, '字', '…')).toBe(true);
     expect(renderInlineToTypst('……文字')).toBe('#box[……]文字');
-    expect(renderInlineToTypst('正文[^1]')).toContain('#footnote[示例脚注]');
+    expect(renderInlineToTypst('正文[^1]')).toBe('正文#super[①]');
+    const [{blocks}] = splitMarkdownToChapters('正文[^7]\n\n[^7]: 真实注释', '章');
+    expect(blocks).toHaveLength(1);
+    expect(renderInlineToTypst(blocks[0].raw, blocks[0])).toContain('⑦])[真实注释]');
     expect(renderInlineToTypst('正文[^1]', { showFootnote: false })).toBe('正文');
     expect(renderInlineToTypst('我==凌晨==才到家')).toContain('#highlight(fill: rgb("#fef08a"))[凌晨]');
     expect(renderInlineToTypst('*斜体*与~~删除线~~')).toBe('#emph[斜体]与#strike[删除线]');
@@ -119,7 +122,7 @@ describe('PressRoom L3 Core Domain', () => {
     expect(escaped).toBe('\\@user \\#tag \\$100 \\[note\\] \\*bold\\* \\~wave\\~');
     const inline = renderInlineToTypst('她说**重要**[^1]', { strongColor: '#970101' });
     expect(inline).toContain('#text(fill: rgb("#970101"), weight: "bold")[重要]');
-    expect(inline).toContain('#footnote[');
+    expect(inline).toContain('#super[①]');
   });
 
   it('enforces GB/T 15834-2011 rules and exempts 4.8.3.5 multi-paragraph quotes', () => {

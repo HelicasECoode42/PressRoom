@@ -45,7 +45,6 @@ export interface PaginatedPage {
   isChapterStart: boolean;
   isBlankPad?: boolean;
   isIllustrationPage?: boolean;
-  hasFootnote: boolean;
   masterClass: PageMasterClass;
   heading?: PaginatedItem;
   /** 章首全宽前言块（如 AO3 标签档案盒 / Summary / Notes），双栏模式下跨两栏排布在正文上方 */
@@ -148,7 +147,6 @@ export function useBookPagination(
         chapterTags: [],
         isChapterStart: true,
         isBlankPad: true,
-        hasFootnote: false,
         masterClass: 'front-toc',
         columns: Array.from({ length: colCount }, () => []),
       });
@@ -181,7 +179,6 @@ export function useBookPagination(
         chapterTitle: chTitle,
         chapterTags: chTags,
         isChapterStart,
-        hasFootnote: false,
         masterClass,
         columns: Array.from({ length: colCount }, () => []),
       };
@@ -283,7 +280,7 @@ export function useBookPagination(
       };
 
       const lineHeight = bodyPx * book.style.typography.leadingRatio;
-      const footnoteSpace = chBlocks.some((block) => /\[\^\d+\]/.test(block.raw)) ? fnReservePx : 0;
+      const footnoteSpace = chBlocks.some(block => block.footnotes && Object.keys(block.footnotes).length) ? fnReservePx : 0;
       // Keep space for the footnote box even if its reference first appears in the right column.
       const bodyHeight = columnHeight - footnoteSpace;
       const measurePara = (fullRaw: string, sliceStart: number, sliceEnd: number, continuation: boolean) =>
@@ -413,7 +410,6 @@ export function useBookPagination(
             advanceColumn();
             height = measureBlock();
           }
-          if (/\[\^\d+\]/.test(block.raw)) curPage!.hasFootnote = true;
           currentColumn().push({
             chapterId: chId,
             blockId: block.id,
@@ -493,7 +489,6 @@ export function useBookPagination(
           }
           const length = ends[end] - offset;
           const chunk = raw.slice(offset, ends[end]);
-          if (/\[\^\d+\]/.test(chunk)) curPage!.hasFootnote = true;
           currentColumn().push({
             chapterId: chId,
             blockId: block.id,
@@ -522,7 +517,6 @@ export function useBookPagination(
         chapterTags: [],
         isChapterStart: true,
         isBlankPad: true,
-        hasFootnote: false,
         masterClass: 'back-matter',
         columns: Array.from({ length: colCount }, () => []),
       });

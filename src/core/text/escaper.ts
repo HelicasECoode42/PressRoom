@@ -1,11 +1,11 @@
-import { parseInlineSpans } from './inlineMarkdown';
+import { footnoteMark, parseInlineSpans } from './inlineMarkdown';
 
 /**
  * Typst 全字符防注入转义器：
  * 确保任何颜文字、@ID、#标签、$价格、~语气词、方括号等永不破坏 Typst 语法树。
  */
 const TYPST_SPECIAL = /[\\#$@[\]*_<>~`]/g;
-export const SAMPLE_FOOTNOTE = '示例脚注';
+
 
 export function escapeTypstText(input: string): string {
   return input.replace(TYPST_SPECIAL, (ch) => `\\${ch}`);
@@ -17,7 +17,7 @@ export function escapeTypstText(input: string): string {
  */
 export function renderInlineToTypst(
   raw: string,
-  opts?: { footnoteText?: string; showFootnote?: boolean; strongColor?: string; strongFont?: string; strongWeight?: string; strongSizePt?: number },
+  opts?: { footnotes?: Record<string, string>; footnoteStyle?: "bracket" | "circled"; showFootnote?: boolean; strongColor?: string; strongFont?: string; strongWeight?: string; strongSizePt?: number },
 ): string {
   const spans = parseInlineSpans(raw);
   const parts: string[] = [];
@@ -25,8 +25,11 @@ export function renderInlineToTypst(
   for (const span of spans) {
     if (span.kind === 'footnote') {
       if (opts?.showFootnote !== false) {
-        const note = escapeTypstText(opts?.footnoteText ?? SAMPLE_FOOTNOTE);
-        parts.push(`#footnote[${note}]`);
+        const note = opts?.footnotes?.[span.num];
+        const mark = escapeTypstText(footnoteMark(span.num, opts?.footnoteStyle ?? 'circled'));
+        parts.push(note
+          ? '#footnote(numbering: n => [' + mark + '])[' + escapeTypstText(note) + ']'
+          : '#super[' + mark + ']');
       }
       continue;
     }
