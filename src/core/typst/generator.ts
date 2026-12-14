@@ -1,3 +1,4 @@
+import { illustrationBox } from '../grid/illustration';
 import { calculateGridMetrics } from '../grid/gridCalculator';
 import { computeFoldSideLayout } from '../grid/foldLayout';
 import { chapterAuthor } from '../text/chapterAuthor';
@@ -609,7 +610,7 @@ export function generateTypstSource(
       } else if (blk.type === 'image') {
         const mappedImg = options.blockImageMap?.[blk.id];
         const safeImgPath = mappedImg && /^images\/[A-Za-z0-9._-]+$/.test(mappedImg) ? mappedImg : null;
-        const widthPct = Math.max(15, Math.min(100, blk.widthPercent ?? (blk.fullPage ? 92 : 80)));
+        const { width: widthPct, maxHeight } = illustrationBox(grid, blk, style.roles.footnote.fontSizePt);
         const captionText = blk.caption?.trim() ?? '';
         const artistText = blk.artist?.trim() ?? '';
         const metaLines: string[] = [];
@@ -631,7 +632,7 @@ export function generateTypstSource(
             `  #set par(first-line-indent: 0em)`,
             `  #v(1fr)`,
             safeImgPath
-              ? `  #align(center)[#image("${safeImgPath}", width: ${widthPct}%, height: 82%, fit: "contain")]`
+              ? `  #align(center)[#image("${safeImgPath}", width: ${widthPct}%, height: ${maxHeight}mm, fit: "contain")]`
               : `  #align(center)[#box(width: ${widthPct}%, height: 60%, stroke: 0.5pt + luma(70%), inset: 12pt)[#align(center + horizon)[#text(size: ${style.roles.footnote.fontSizePt}pt, fill: luma(50%))[${escapeTypstText(captionText || '独立插图页占位')}]]]]`,
             ...metaLines,
             `  #v(1fr)`,
@@ -639,10 +640,16 @@ export function generateTypstSource(
           );
         } else {
           lines.push(
-            `#block(above: 8pt, below: 8pt, width: 100%)[`,
+            `#block(above: 8pt, below: 8pt, width: 100%, breakable: false)[`,
             `  #set par(first-line-indent: 0em)`,
             safeImgPath
-              ? `  #align(center)[#image("${safeImgPath}", width: ${widthPct}%)]`
+              ? `  #align(center)[#layout(size => {
+    let w = size.width * ${widthPct}%
+    let pic = image("${safeImgPath}", width: w)
+    if measure(pic).height > ${maxHeight}mm {
+      image("${safeImgPath}", width: w, height: ${maxHeight}mm, fit: "contain")
+    } else { pic }
+  })]`
               : `  #align(center)[#box(width: ${widthPct}%, stroke: 0.5pt + luma(70%), inset: 8pt)[#text(size: ${style.roles.footnote.fontSizePt}pt, fill: luma(50%))[${escapeTypstText(captionText || '插图占位')}]]]`,
             ...metaLines,
             `]`,

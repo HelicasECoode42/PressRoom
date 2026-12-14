@@ -1,4 +1,5 @@
 import { useEffect, useState, type RefObject } from 'react';
+import { illustrationBox } from '../../core/grid/illustration';
 import { pageViews } from '../../core/grid/pageViews';
 import type { GridMetrics } from '../../core/grid/gridCalculator';
 import type { BookProject, ContentBlock, FontDescriptor, PageMasterClass } from '../../core/schema/types';
@@ -71,6 +72,7 @@ export function useBookPagination(
   book: BookProject,
   blocksMap: Record<string, ContentBlock[]>,
   allFonts: FontDescriptor[],
+  imageUrls: Record<string, string>,
   grid: GridMetrics,
   mm: number,
   singlePage: boolean,
@@ -78,6 +80,24 @@ export function useBookPagination(
   formatInlineCollapsed: (raw: string, bodyPx: number, sliceStart?: number, sliceEnd?: number) => string,
   onPaginationComputed: (info: PaginationInfo) => void,
 ) {
+  const [ratios, setRatios] = useState<Record<string, number>>({});
+  useEffect(() => {
+    let cancelled = false;
+    const loads = Object.entries(imageUrls).map(async ([id, src]) => {
+      const image = new Image();
+      image.src = src;
+      try {
+        await image.decode();
+        return [id, image.naturalHeight / image.naturalWidth] as const;
+      } catch {
+        return [id, 0] as const;
+      }
+    });
+    void Promise.all(loads).then(values => {
+      if (!cancelled) setRatios(Object.fromEntries(values));
+    });
+    return () => { cancelled = true; };
+  }, [imageUrls]);
   const [pages, setPages] = useState<PaginatedPage[]>([]);
   const [chapterStarts, setChapterStarts] = useState<PaginatedChapterStart[]>([]);
   // 连续跨页分页引擎（缩小字号、收紧间距、删改文字后，后页自动往前补满！）
@@ -353,8 +373,13 @@ export function useBookPagination(
               );
             }
             if (block.type === 'image') {
-              const estImgH = Math.min(columnLimit * 0.45, +(colW * ((block.widthPercent ?? 80) / 100) * 0.62).toFixed(1));
-              return estImgH + 24;
+              const box = illustrationBox(grid, block, r.footnote.fontSizePt);
+              const ratio = ratios[block.assetId ?? ''];
+              const height = ratio ? Math.min(box.maxHeight * mm, colW * box.width / 100 * ratio) : box.maxHeight * mm;
+              const foot = r.footnote.fontSizePt * 0.352778 * mm;
+              const caption = block.caption ? `<div style="font-size:${foot}px;margin-top:6px">${escapeHtml(block.caption)}</div>` : '';
+              const artist = block.artist ? `<div style="font-size:${Math.max(7, foot * 0.92)}px;margin-top:${caption ? 2 : 6}px">${escapeHtml(block.artist.startsWith('@') ? block.artist : '插图 / ' + block.artist)}</div>` : '';
+              return measureHtml(`<div class="${getFontCssClass(r.footnote.fontId, allFonts)}" style="display:flex;flex-direction:column;align-items:center;padding:${8 * 0.352778 * mm}px 0;overflow-wrap:anywhere"><div style="height:${height}px"></div>${caption}${artist}</div>`);
             }
             if (block.type === 'letter' && block.title === 'AO3-META') {
               const metaPx = Math.max(7, +(quotePx * 0.88).toFixed(2));
@@ -402,7 +427,7 @@ export function useBookPagination(
             widthPercent: block.widthPercent,
             caption: block.caption,
             artist: block.artist,
-            fullPage: block.fullPage,
+            fullPage: block.fullPage && !grid.isFold,
             sliceStart: 0,
             sliceEnd: block.raw.length,
           });
@@ -527,6 +552,7 @@ export function useBookPagination(
     onPaginationComputed({ totalPhysicalPages, totalSpreads, chapterStarts: nextStarts, blockLocations });
   }, [
     allFonts,
+    ratios,
     blocksMap,
     book.id,
     book.isAnthology,

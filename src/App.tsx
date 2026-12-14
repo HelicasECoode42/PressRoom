@@ -857,11 +857,12 @@ export default function App() {
 
     for (const chId of book.chapterOrder) {
       for (const blk of blocks[chId] ?? []) {
-        if (blk.type !== 'image' || !blk.assetId) continue;
-        const url = decorUploadUrls[blk.assetId];
-        if (!url) continue;
+        if (blk.type !== 'image') continue;
+        const label = '「' + book.chapters[chId].title + '」的插图「' + (blk.caption || blk.id) + '」';
+        const url = blk.assetId && decorUploadUrls[blk.assetId];
+        if (!url) throw new Error(label + '缺少图片，请重新选择素材');
         const pngBytes = await rasterizeImageWithOpacity(url, 1);
-        if (!pngBytes) continue;
+        if (!pngBytes) throw new Error(label + '无法解码');
         const relPath = `images/${blk.id}.png`;
         shadowFiles[`/${relPath}`] = pngBytes;
         blockImageMap[blk.id] = relPath;

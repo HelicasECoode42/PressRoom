@@ -316,7 +316,9 @@ describe('PressRoom L3 Core Domain', () => {
     expect(typ).toContain('tracking: 0.2em');
     // poem 与 image 块不再被丢弃
     expect(typ).toContain('第一句诗 \\');
-    expect(typ).toContain('image("images/im1.png", width: 60%)');
+    expect(typ).toContain('let w = size.width * 60%');
+    expect(typ).toContain('image("images/im1.png", width: w');
+    expect(typ).toContain('breakable: false');
     expect(typ).toContain('插图说明');
     // builtin:botanical 渲染四角星 SVG 且按 zIndex 排序（d-low 在 d-top 之前）
     expect(typ).toContain('M4 24C14 24 24 14 24 4');

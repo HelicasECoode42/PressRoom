@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { illustrationBox } from '../core/grid/illustration';
 import { calculateGridMetrics } from '../core/grid/gridCalculator';
 import { computeFoldSideLayout } from '../core/grid/foldLayout';
 import { pageViews } from '../core/grid/pageViews';
@@ -138,7 +139,7 @@ export function BookSpreadCanvas({
   }, [singlePage, grid.isFold, grid.foldPanels, grid.sheetWidthMm, grid.sheetHeightMm]);
 
   const { pages, chapterStarts } = useBookPagination(
-    book, blocksMap, allFonts, grid, mm, singlePage, measureRef, formatInlineCollapsed, onPaginationComputed,
+    book, blocksMap, allFonts, decorUploadUrls, grid, mm, singlePage, measureRef, formatInlineCollapsed, onPaginationComputed,
   );
 
   // 审稿问题点击回跳：定位并高亮闪烁对应段落
@@ -943,7 +944,7 @@ export function BookSpreadCanvas({
 
     if (item.type === 'image') {
       const imgUrl = item.assetId ? decorUploadUrls[item.assetId] : undefined;
-      const baseWidthPct = Math.max(15, Math.min(100, item.widthPercent ?? (item.fullPage ? 92 : 80)));
+      const { width: baseWidthPct, maxHeight } = illustrationBox(grid, item, r.footnote.fontSizePt);
       const widthPct = liveImgResize?.blockId === item.blockId ? liveImgResize.widthPercent : baseWidthPct;
       const artistText = item.artist?.trim() ?? '';
       const artistDisplay = artistText ? (artistText.startsWith('@') ? artistText : `插图 / ${artistText}`) : '';
@@ -957,7 +958,8 @@ export function BookSpreadCanvas({
         <figure
           key={item.blockId}
           data-bid={item.blockId}
-          className={`group relative flex flex-col items-center ${item.fullPage ? 'h-full justify-center my-0' : 'my-2'}`}
+          className={`group relative flex flex-col items-center ${item.fullPage ? 'h-full justify-center' : ''}`}
+          style={{ paddingBlock: item.fullPage ? 0 : 8 * 0.352778 * mm, overflowWrap: 'anywhere' }}
         >
           {(mode === 'text' || mode === 'decor') && (
             <div className="absolute top-1 right-1 z-20 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
@@ -986,7 +988,7 @@ export function BookSpreadCanvas({
             className={`relative flex items-center justify-center ${
               mode === 'decor' ? 'ring-1 ring-dashed ring-sky-400/80 rounded-xs' : ''
             }`}
-            style={{ width: `${widthPct}%`, maxHeight: item.fullPage ? '82%' : undefined }}
+            style={{ width: `${widthPct}%` }}
           >
             {imgUrl ? (
               <img
@@ -994,8 +996,8 @@ export function BookSpreadCanvas({
                 alt={item.caption ?? ''}
                 className="w-full h-auto block select-none"
                 style={{
-                  maxHeight: item.fullPage ? '100%' : undefined,
-                  objectFit: item.fullPage ? 'contain' : undefined,
+                  maxHeight: maxHeight * mm,
+                  objectFit: 'contain',
                 }}
               />
             ) : (
