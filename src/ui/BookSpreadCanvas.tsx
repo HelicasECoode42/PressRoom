@@ -1151,27 +1151,38 @@ export function BookSpreadCanvas({
               {item.title}:
             </div>
             {isEditingThisQuote ? (
-              <textarea
-                autoFocus
-                rows={Math.max(2, item.raw.split('\n').length + 1)}
-                defaultValue={item.raw}
-                onBlur={(e) => commitQuoteEdit(e.currentTarget.value)}
+              <div
+                key="editing"
+                contentEditable="plaintext-only"
+                suppressContentEditableWarning
+                ref={(el) => {
+                  if (el && document.activeElement !== el) {
+                    el.focus();
+                  }
+                }}
+                onBlur={(e) => commitQuoteEdit(e.currentTarget.innerText)}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') {
                     e.preventDefault();
                     setEditingQuoteId(null);
                   }
                 }}
-                className="w-full bg-amber-50/40 rounded px-1.5 py-1 outline-none ring-1 ring-stone-400 resize-y"
-                style={{ fontSize: `${quotePx}px`, lineHeight: 1.6 }}
-              />
+                className="block-editable outline-none"
+                style={{
+                  paddingLeft: '0.4em',
+                  textAlign: r.quote.align,
+                  whiteSpace: 'pre-wrap',
+                }}
+              >
+                {item.raw}
+              </div>
             ) : (
               <div
+                key="viewing"
                 onClick={() => {
                   if (mode === 'text') setEditingQuoteId(item.blockId);
                 }}
-                title={mode === 'text' ? '点击直接修改文字' : undefined}
-                className={mode === 'text' ? 'cursor-text hover:bg-stone-100/60 rounded transition' : undefined}
+                className={mode === 'text' ? 'block-editable cursor-text' : undefined}
                 style={{
                   paddingLeft: '0.4em',
                   textAlign: r.quote.align,
@@ -1206,27 +1217,33 @@ export function BookSpreadCanvas({
         >
           {deleteBtn}
           {isEditingThisQuote ? (
-            <textarea
-              autoFocus
-              rows={Math.max(2, item.raw.split('\n').length + 1)}
-              defaultValue={item.raw}
-              onBlur={(e) => commitQuoteEdit(e.currentTarget.value)}
+            <div
+              key="editing"
+              contentEditable="plaintext-only"
+              suppressContentEditableWarning
+              ref={(el) => {
+                if (el && document.activeElement !== el) {
+                  el.focus();
+                }
+              }}
+              onBlur={(e) => commitQuoteEdit(e.currentTarget.innerText)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
                   e.preventDefault();
                   setEditingQuoteId(null);
                 }
               }}
-              className="w-full bg-amber-50/40 rounded px-1.5 py-1 outline-none ring-1 ring-stone-400 resize-y"
-              style={{ fontSize: `${quotePx}px`, lineHeight: book.style.typography.leadingRatio }}
-            />
+              className="block-editable outline-none"
+            >
+              {item.raw}
+            </div>
           ) : (
             <div
+              key="viewing"
               onClick={() => {
                 if (mode === 'text') setEditingQuoteId(item.blockId);
               }}
-              title={mode === 'text' ? '点击直接修改文字' : undefined}
-              className={mode === 'text' ? 'cursor-text hover:bg-stone-100/60 rounded transition' : undefined}
+              className={mode === 'text' ? 'block-editable cursor-text' : undefined}
             >
               <InlineMarkdownSlice raw={item.raw} styleOpts={buildInlineRenderStyle(quotePx)} />
             </div>
