@@ -8,6 +8,8 @@ export interface ImportedChapterPayload {
   blocks: ContentBlock[];
   wordCount: number;
   author?: string;
+  workTitle?: string;
+  workAuthor?: string;
 }
 
 /** 单稿上限 60MB：再大基本是选错文件，或需要先在编辑器里处理 */
@@ -41,79 +43,67 @@ function assertImportable(file: File): void {
   }
 }
 
-/** 解析标准 EPUB（含 AO3 官方 Download → EPUB） */
+function manuscript(html: string, fallbackTitle: string, title?: string, author?: string) {
+  const doc = parseHtmlToChapters(html, fallbackTitle);
+  const workTitle = (/id=["']preface["']/i.test(html) && doc.workTitle) || title;
+  const workAuthor = doc.workAuthor || author;
+  return doc.chapters.map(ch => ({
+    ...ch, wordCount: countBodyWords(ch.blocks), author: ch.author || workAuthor, workTitle, workAuthor,
+  }));
+}
+
+function xml(source: string) {
+  const doc = new DOMParser().parseFromString(source, 'application/xml');
+  if (doc.querySelector('parsererror')) throw new Error('EPUB 书目 XML 格式错误');
+  return (name: string) => Array.from(doc.getElementsByTagNameNS('*', name));
+}
+
+/** OPF 的 href 相对于包文件所在目录，书脊顺序决定阅读顺序。 */
 async function parseEpubFile(file: File, baseTitle: string): Promise<ImportedChapterPayload[]> {
   const { default: JSZip } = await import('jszip');
-  let zip;
-  try {
-    zip = await JSZip.loadAsync(await file.arrayBuffer());
-  } catch {
-    throw new Error(`「${file.name}」无法解析，可能不是有效的 .epub 文件`);
-  }
-
-  // 1. 定位 OPF 路径
-  let opfPath = '';
-  const containerXml = await zip.file('META-INF/container.xml')?.async('string');
-  if (containerXml) {
-    const m = containerXml.match(/full-path=["']([^"']+)["']/i);
-    if (m) opfPath = m[1];
-  }
-  if (!opfPath) {
-    const found = Object.keys(zip.files).find((name) => name.toLowerCase().endsWith('.opf'));
-    if (found) opfPath = found;
-  }
-
-  const spinePaths: string[] = [];
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+  const container = await zip.file('META-INF/container.xml')?.async('string');
+  const opfPath = (container && xml(container)('rootfile')[0]?.getAttribute('full-path'))
+    || Object.keys(zip.files).find(name => /\.opf$/i.test(name));
+  const paths: string[] = [];
+  let title: string | undefined;
+  let author: string | undefined;
   if (opfPath) {
-    const opfContent = await zip.file(opfPath)?.async('string');
-    const opfDir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1) : '';
-    if (opfContent) {
-      const manifest = new Map<string, string>();
-      for (const m of opfContent.matchAll(/<\s*item\b([^>]+)>/gi)) {
-        const attrs = m[1];
-        const id = attrs.match(/\bid=["']([^"']+)["']/i)?.[1];
-        const href = attrs.match(/\bhref=["']([^"']+)["']/i)?.[1];
-        const mediaType = attrs.match(/\bmedia-type=["']([^"']+)["']/i)?.[1] ?? '';
-        if (id && href && (/xhtml|html/i.test(mediaType) || /\.(xhtml|html|htm)$/i.test(href))) {
-          manifest.set(id, decodeURIComponent(opfDir + href));
-        }
-      }
-      for (const m of opfContent.matchAll(/<\s*itemref\b([^>]+)>/gi)) {
-        const idref = m[1].match(/\bidref=["']([^"']+)["']/i)?.[1];
-        const resolved = idref ? manifest.get(idref) : undefined;
-        if (resolved) spinePaths.push(resolved);
-      }
+    const source = await zip.file(opfPath)?.async('string');
+    if (!source) throw new Error('EPUB 缺少书目文件 ' + opfPath);
+    const elements = xml(source);
+    title = elements('title')[0]?.textContent?.trim();
+    author = elements('creator').map(el => el.textContent?.trim()).filter(Boolean).join(', ');
+    const manifest = new Map(elements('item').map(item => [item.getAttribute('id'), item]));
+    const base = new URL(opfPath, 'https://epub.local/');
+    for (const ref of elements('itemref')) {
+      const id = ref.getAttribute('idref');
+      const item = manifest.get(id);
+      const href = item?.getAttribute('href');
+      if (!item || !href) throw new Error('EPUB 书脊缺少对应文件 ' + id);
+      if (item.getAttribute('properties')?.split(/\s+/).includes('nav')) continue;
+      if (!/html/i.test(item.getAttribute('media-type') || href)) continue;
+      paths.push(decodeURIComponent(new URL(href, base).pathname.slice(1)));
     }
   }
-
-  // 回退：若 OPF 未列出 spine，按文件名排序读取所有 html/xhtml
-  const docPaths =
-    spinePaths.length > 0
-      ? spinePaths
-      : Object.keys(zip.files)
-          .filter((name) => /\.(xhtml|html|htm)$/i.test(name) && !/(toc|nav|cover)\./i.test(name))
-          .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
-
-  const out: ImportedChapterPayload[] = [];
-  let idx = 0;
-  for (const docPath of docPaths) {
-    const entry = zip.file(docPath);
-    if (!entry) continue;
+  if (!paths.length) {
+    paths.push(...Object.keys(zip.files)
+      .filter(name => /\.(xhtml|html|htm)$/i.test(name) && !/(toc|nav|cover)\./i.test(name))
+      .sort((a,b) => a.localeCompare(b, 'en', { numeric: true })));
+  }
+  const parts: string[] = [];
+  for (const path of paths) {
+    const entry = zip.file(path);
+    if (!entry) throw new Error('「' + file.name + '」缺少章节文件 ' + path);
     const html = await entry.async('string');
-    const parsed = parseHtmlToChapters(html, `${baseTitle} ${++idx}`);
-    for (const ch of parsed.chapters) {
-      if (ch.blocks.length === 0) continue;
-      out.push({
-        title: ch.title,
-        blocks: ch.blocks,
-        wordCount: countBodyWords(ch.blocks),
-        author: ch.author,
-      });
-    }
+    parts.push(html.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i)?.[1] ?? html);
   }
-  if (out.length === 0) {
-    throw new Error(`「${file.name}」中未识别到可导入的正文章节`);
-  }
+  // Calibre 可将作品前言、章首、续页和后记分散到不同的 XHTML。
+  const joined = parts.join('\n');
+  const ao3 = /id=["']preface["']/i.test(joined) && /id=["']chapters["']/i.test(joined);
+  const out = ao3 ? manuscript(joined, baseTitle, title, author)
+    : parts.flatMap((part, i) => manuscript(part, baseTitle + ' ' + (i + 1), title, author));
+  if (!out.length) throw new Error('「' + file.name + '」中未识别到正文');
   return out;
 }
 
@@ -150,18 +140,9 @@ export async function parseManuscriptFiles(
       }
     } else if (lower.endsWith('.html') || lower.endsWith('.htm')) {
       const html = await decodeTextFile(file);
-      const parsed = parseHtmlToChapters(html, baseTitle);
-      if (parsed.chapters.length === 0) {
-        throw new Error(`「${file.name}」中未识别到正文段落`);
-      }
-      for (const ch of parsed.chapters) {
-        results.push({
-          title: ch.title,
-          blocks: ch.blocks,
-          wordCount: countBodyWords(ch.blocks),
-          author: ch.author,
-        });
-      }
+      const chapters = manuscript(html, baseTitle);
+      if (!chapters.length) throw new Error('「' + file.name + '」中未识别到正文段落');
+      results.push(...chapters);
     } else if (lower.endsWith('.epub')) {
       const epubChapters = await parseEpubFile(file, baseTitle);
       results.push(...epubChapters);
@@ -174,5 +155,9 @@ export async function parseManuscriptFiles(
     }
   }
 
+  if (sorted.length > 1) for (const item of results) {
+    delete item.workTitle;
+    delete item.workAuthor;
+  }
   return results;
 }

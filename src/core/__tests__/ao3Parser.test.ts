@@ -122,3 +122,18 @@ describe('AO3 HTML parser', () => {
     expect(doc.chapters[0].blocks[0].raw).toBe('第一段正文。');
   });
 });
+
+import serial from '../../../scripts/fixtures/ao3-serial.html?raw';
+
+it('keeps work metadata and orders chapter notes around the body of an unfinished serial', () => {
+  const doc = parseHtmlToChapters(serial, 'fallback');
+  expect(doc.workTitle).toBe('潮汐表');
+  expect(doc.workAuthor).toBe('林舟');
+  expect(doc.chapters.map(ch => ch.author)).toEqual(['林舟', '叶青']);
+  const [first, second] = doc.chapters;
+  expect(first.blocks[0].raw).toContain('https://archiveofourown.org/works/123');
+  expect(first.blocks.slice(1).map(b => b.raw)).toEqual([
+    '海边的两个清晨。', '第一章摘要', '章前的话', '清晨的**海面**。', '', '帆船离港。', '第一章尾注',
+  ]);
+  expect(second.blocks.map(b => b.raw)).toEqual(['帆船*归来*。', '全书尾注']);
+});

@@ -211,7 +211,7 @@ export function parseHtmlToChapters(rawHtml: string, fallbackTitle: string): Par
 
   const h1Match = cleaned.match(/<\s*h1\b[^>]*>([\s\S]*?)<\s*\/\s*h1\s*>/i);
   const workTitle = h1Match ? stripTagsPlain(h1Match[1]) : undefined;
-  const bylineMatch = cleaned.match(/class=["'][^"']*byline[^"']*["'][^>]*>([\s\S]*?)<\s*\/\s*(?:div|p|h2|h3)\s*>/i);
+  const bylineMatch = cleaned.split(/id=["']chapters["']/i)[0].match(/class=["'][^"']*byline[^"']*["'][^>]*>([\s\S]*?)<\s*\/\s*(?:div|p|h2|h3)\s*>/i);
   const workAuthor = bylineMatch
     ? stripTagsPlain(bylineMatch[1]).replace(/^by\s+/i, '').trim() || undefined
     : undefined;
@@ -236,6 +236,8 @@ export function parseHtmlToChapters(rawHtml: string, fallbackTitle: string): Par
 
     const prefaceBlocks: ContentBlock[] = [];
     const tagLines = extractAo3MetadataLines(prefaceSlice);
+    const workUrl = prefaceSlice.match(/href=["'](https?:\/\/[^/"']+\/works\/\d+)\/?["']/i)?.[1];
+    if (workUrl) tagLines.push('Source: ' + workUrl);
     if (tagLines.length > 0) {
       prefaceBlocks.push({
         id: `ao3-${++seqRef.n}`,
@@ -265,7 +267,9 @@ export function parseHtmlToChapters(rawHtml: string, fallbackTitle: string): Par
 
     // 2. 按 <h2 class="heading"> 切分多章节（单章作品也会命中或回退为整块）
     const headingRegex = /<\s*h2\b[^>]*class=["'][^"']*heading[^"']*["'][^>]*>([\s\S]*?)<\s*\/\s*h2\s*>/gi;
-    const headingMatches = Array.from(chaptersSlice.matchAll(headingRegex));
+    const headingMatches = Array.from(chaptersSlice.matchAll(headingRegex)).filter(
+      m => !/class=["'][^"']*toc-heading/i.test(m[0]),
+    );
 
     if (headingMatches.length > 0) {
       for (let i = 0; i < headingMatches.length; i++) {
@@ -278,12 +282,32 @@ export function parseHtmlToChapters(rawHtml: string, fallbackTitle: string): Par
 
         // 跳过 AO3 隐藏的 "Chapter Text" / "toc-heading" 辅助标题
         const bodySlice = slice.replace(/<\s*h[23]\b[^>]*class=["'][^"']*(?:landmark|toc-heading)[^"']*["'][^>]*>[\s\S]*?<\s*\/\s*h[23]\s*>/gi, '');
-        const blocks = extractBlocksFromFragment(bodySlice, seqRef);
+        let author = workAuthor;
+        const chapterHtml = bodySlice
+          .replace(/<p\b[^>]*class=["'][^"']*byline[^"']*["'][^>]*>([\s\S]*?)<\/p>/i, (_, inner: string) => {
+            author = stripTagsPlain(inner).replace(/^(?:Chapter\s+)?by\s+/i, '');
+            return '';
+          })
+          .replace(/<div\b[^>]*class=["'][^"']*endnote-link[^"']*["'][^>]*>[\s\S]*?<\/div>/gi, '');
+        const blocks: ContentBlock[] = [];
+        let cursor = 0;
+        const sections = /<p\b[^>]*>\s*Chapter (Summary|Notes|End Notes):?\s*<\/p>\s*(?:<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>)?/gi;
+        for (const section of chapterHtml.matchAll(sections)) {
+          if (!section[2] && !/endnote-link/i.test(slice)) continue;
+          blocks.push(...extractBlocksFromFragment(chapterHtml.slice(cursor, section.index), seqRef));
+          const raw = extractBlockquoteParagraphs(section[2] ?? '');
+          if (raw) blocks.push({
+            id: 'ao3-' + ++seqRef.n, type: 'letter', raw,
+            title: /^summary$/i.test(section[1]) ? 'Summary' : 'Notes',
+          });
+          cursor = section.index! + section[0].length;
+        }
+        blocks.push(...extractBlocksFromFragment(chapterHtml.slice(cursor), seqRef));
         if (i === 0 && prefaceBlocks.length > 0) {
           blocks.unshift(...prefaceBlocks);
         }
         if (blocks.length > 0) {
-          chapters.push({ title: chTitle, blocks, author: workAuthor });
+          chapters.push({ title: chTitle, blocks, author });
         }
       }
     } else {

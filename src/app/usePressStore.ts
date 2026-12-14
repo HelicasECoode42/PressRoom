@@ -121,7 +121,7 @@ export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 export type UndoEntry =
   | { kind: 'style'; bookId: string; style: BookStyle; decorLayers: DecorationLayer[]; label: string }
-  | { kind: 'import'; bookId: string; chapterOrder: string[]; chapters: BookProject['chapters']; blocksMap: Record<string, ContentBlock[]>; label: string }
+  | { kind: 'import'; bookId: string; meta: BookProject['meta']; headerEven: string; chapterOrder: string[]; chapters: BookProject['chapters']; blocksMap: Record<string, ContentBlock[]>; label: string }
   | { kind: 'blocks'; bookId: string; chapterId: string; blocks: ContentBlock[]; label: string }
   | {
       kind: 'chapter';
@@ -776,7 +776,8 @@ export const usePressStore = create<PressState>()(
         }
         if (entry.kind === 'import') {
           const { chapterOrder, chapters, blocksMap } = entry;
-          const updated = { ...book, chapterOrder, chapters, updatedAt: Date.now() };
+          const updated = { ...book, chapterOrder, chapters, meta: entry.meta, updatedAt: Date.now(),
+            style: { ...book.style, headerFooter: { ...book.style.headerFooter, headerEven: entry.headerEven } } };
           const rows = chapterOrder.map((chapterId) => blockRow(book.id, chapterId, blocksMap[chapterId] ?? []));
           if (!(await writeBook(updated, { rows, replaceChapters: true }))) return null;
           set((draft) => {
@@ -885,6 +886,8 @@ export const usePressStore = create<PressState>()(
             kind: 'chapter',
             number: formatChineseChapterNum(newOrder.length),
             title: item.title,
+            author: item.author,
+            useChapterByline: !!item.author && (!replaceExisting || item.author !== item.workAuthor),
             tags: [],
             wordCount: item.wordCount,
           };
@@ -899,18 +902,28 @@ export const usePressStore = create<PressState>()(
           });
         }
 
-        const updated = { ...book, chapterOrder: newOrder, chapters: newChapters, updatedAt: now };
+        const meta = { ...book.meta };
+        if (replaceExisting) {
+          if (imported[0].workTitle) meta.title = imported[0].workTitle;
+          if (imported[0].workAuthor) meta.author = imported[0].workAuthor;
+        }
+        const header = book.style.headerFooter;
+        const style = header.headerEven === book.meta.title
+          ? { ...book.style, headerFooter: { ...header, headerEven: meta.title } } : book.style;
+        const updated = { ...book, meta, style, chapterOrder: newOrder, chapters: newChapters, updatedAt: now };
         if (!(await writeBook(updated, { rows, replaceChapters: replaceExisting }))) {
           throw new Error(get().saveError);
         }
         pushUndo({
-          kind: 'import', bookId: book.id, chapterOrder: book.chapterOrder,
+          kind: 'import', bookId: book.id, chapterOrder: book.chapterOrder, meta: book.meta, headerEven: header.headerEven,
           chapters: book.chapters, blocksMap: s.blocksMap,
           label: replaceExisting ? '替换全书稿件' : '导入稿件',
         });
         set((d) => {
           const b = d.books.find((x) => x.id === book.id);
           if (b) {
+            b.meta = meta;
+            b.style = style;
             b.chapterOrder = newOrder;
             b.chapters = newChapters;
             b.updatedAt = now;

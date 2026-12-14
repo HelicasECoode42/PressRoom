@@ -194,7 +194,7 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
             >
               <FileText className="w-7 h-7 mx-auto text-stone-400" />
               <div className="font-medium text-stone-800">把 .md / .txt / .docx / AO3 .html / .epub 拖到这里</div>
-              <div className="text-stone-500">AO3 作品页点右上角 Download → HTML 或 EPUB，即可保留多章节、摘要与斜体/加粗</div>
+              <div className="text-stone-500">同一部连载只需下载一次 HTML 或 EPUB。单文件替换全书时同步书名与作者，追加时保留现有书名。</div>
               <label className="inline-block px-4 py-1.5 rounded-md bg-stone-900 text-white font-medium cursor-pointer hover:bg-stone-800">
                 选择本地文件
                 <input
@@ -303,7 +303,7 @@ export function ImportModal({ open, onClose, onConfirmImport }: Props) {
       <ConfirmDialog
         open={askReplace}
         title="替换当前书全部篇章？"
-        message={`这会清空当前书的 ${preview.length || '全部'} 个篇章，只保留本次导入的内容。\n章节标题、作者署名和字数会一并重置，且无法通过「撤销」恢复。`}
+        message={`本次导入的 ${preview.length} 章将替换全书。单文件包含作品信息时同步书名和作者。可撤销本次替换。`}
         confirmLabel="确认替换"
         danger
         onCancel={() => setAskReplace(false)}

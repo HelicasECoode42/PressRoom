@@ -21,3 +21,11 @@
 解析 `**加粗里*斜体***` 时，内层斜体只能在外层分配的区间内寻找结束符。旧测试的输入包含此例，但断言没有检查内层。现在直接检查斜体区间的两个样式属性。
 
 画布测量增加正文的字距和对齐参数。原端到端用例在获得焦点时替换 DOM 文本，导致自动填充追加旧内容。改为在整段文本框替换并应用，保留全书 34 字的原验收值。
+
+## 2026-12-14 · AO3 连载导入（#1、#2）
+
+[AO3 的章节查询](https://github.com/otwcode/otwarchive/blob/283425ab61555dd3203378da7fbef42948d95752/app/models/download.rb#L114-L120)按位置读取已发布章节。[下载模板](https://github.com/otwcode/otwarchive/tree/283425ab61555dd3203378da7fbef42948d95752/app/views/downloads)分别生成前言、各章和后记。[电子书生成器](https://github.com/otwcode/otwarchive/blob/283425ab61555dd3203378da7fbef42948d95752/app/models/download_writer.rb)用 Calibre 转换 HTML。Series 中的作品需要逐部下载。
+
+旧代码解析出作者后没有写入章记录。EPUB 路径直接拼接，遇到 ./b.xhtml 时跳过第二章。现在按 OPF 书脊解析相对路径，缺章时指出具体文件。先合并 AO3 分卷文档再拆章，保留章前摘要、注释、章末注释和独立署名。替换单部作品时同步书名、作者及沿用书名的页眉，撤销时一并恢复。追加保留现有书名。AO3 标签和注释不计入正文字数。模板点缀色恢复为 #990000。
+
+可直接导入 [两章未完结样稿](../scripts/fixtures/ao3-serial.html)。第一章署名林舟，第二章署名叶青。第一章尾注与全书尾注应分别留在两章末尾。

@@ -85,6 +85,7 @@ export interface ChapterMeta {
   subtitle?: string;
   /** 合志支持：单篇独立作者署名（留空时沿用全书默认作者） */
   author?: string;
+  useChapterByline?: boolean;
   tags: string[];
   wordCount: number;
 }
