@@ -15,7 +15,7 @@ import { EASE_OUT, getMotionDuration, prefersReducedMotion } from './motion';
 import { escapeHtml, getFontCssClass } from './book/previewText';
 import { safeColor } from '../core/schema/sanitize';
 import { useBookPagination, type PaginatedPage, type PaginationInfo } from './book/useBookPagination';
-import { keepParagraphDraft, recoverParagraphDraft } from './book/paragraphDraft';
+import { ParagraphEditor, type EditPosition } from './book/ParagraphEditor';
 import { SAMPLE_FOOTNOTE } from '../core/text/escaper';
 import { renderInlineSliceToHtml } from '../core/text/inlineMarkdown';
 import { PageGuides } from './book/PageGuides';
@@ -87,10 +87,8 @@ export function BookSpreadCanvas({
   const [liveResizeBadge, setLiveResizeBadge] = useState<{ layerId: string; sizeMm: number } | null>(null);
   const [liveImgResize, setLiveImgResize] = useState<{ blockId: string; widthPercent: number } | null>(null);
 
-  const suppressBlurRef = useRef(false);
-  const pendingFocusRef = useRef<{ chapterId: string; blockId: string; offset: number } | null>(null);
-  const oldBlockTopsRef = useRef<Map<string, number> | null>(null);
-  const newBlockIdRef = useRef<string | null>(null);
+  const [editing, setEditing] = useState<EditPosition | null>(null);
+  const pendingPosition = useRef<EditPosition | null>(null);
   const prevSingleRef = useRef(singlePage);
   const prevRightRectRef = useRef<DOMRect | null>(null);
 
@@ -207,71 +205,17 @@ export function BookSpreadCanvas({
     };
   }, [singlePage, grid.isFold, grid.sheetWidthMm, grid.sheetHeightMm]);
 
-  // Enter / Backspace 后的相邻段落 FLIP 平滑让位 + 精准光标还原
-  useLayoutEffect(() => {
-    if (oldBlockTopsRef.current && !prefersReducedMotion()) {
-      const oldTops = oldBlockTopsRef.current;
-      const newBid = newBlockIdRef.current;
-      const dur = getMotionDuration(260, 'keyboard');
-      document.querySelectorAll<HTMLElement>('.block-editable[data-bid]').forEach((node) => {
-        const key = `${node.dataset.bid}:${node.dataset.sliceStart}`;
-        if (newBid && node.dataset.bid === newBid) {
-          node.animate(
-            [
-              { opacity: 0.25, transform: 'translate3d(0, -4px, 0)' },
-              { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-            ],
-            { duration: dur, easing: EASE_OUT },
-          );
-        } else if (oldTops.has(key)) {
-          const dy = oldTops.get(key)! - node.getBoundingClientRect().top;
-          if (Math.abs(dy) > 1 && Math.abs(dy) < 260) {
-            node.animate(
-              [{ transform: `translate3d(0, ${dy}px, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
-              { duration: dur, easing: EASE_OUT },
-            );
-          }
-        }
-      });
-      oldBlockTopsRef.current = null;
-      newBlockIdRef.current = null;
+  // 保存后按原稿位置查找新的页码，分页变化不改变选区。
+  useEffect(() => {
+    const pos = pendingPosition.current;
+    if (!pos) return;
+    const page = [...pages].reverse().find(pg => pg.columns.some(col => col.some(item =>
+      item.blockId === pos.blockId && item.sliceStart <= pos.offset)));
+    if (page) {
+      pendingPosition.current = null;
+      onSpreadChange(pageViews(book.style.toc, grid.foldPanels, singlePage).viewForPage(page.pageNumber));
     }
-
-    if (pendingFocusRef.current) {
-      const { blockId, offset } = pendingFocusRef.current;
-      pendingFocusRef.current = null;
-      const targetEl = document.querySelector<HTMLElement>(`.block-editable[data-bid="${blockId}"]`);
-      if (targetEl) {
-        targetEl.focus({ preventScroll: true });
-        const textNode = targetEl.firstChild;
-        const sel = window.getSelection();
-        if (sel) {
-          const range = document.createRange();
-          if (textNode && textNode.nodeType === Node.TEXT_NODE) {
-            const safePos = Math.max(0, Math.min(offset, (textNode.textContent ?? '').length));
-            range.setStart(textNode, safePos);
-            range.collapse(true);
-          } else {
-            range.selectNodeContents(targetEl);
-            range.collapse(true);
-          }
-          sel.removeAllRanges();
-          sel.addRange(range);
-        }
-      }
-      suppressBlurRef.current = false;
-    } else if (suppressBlurRef.current) {
-      suppressBlurRef.current = false;
-    }
-  }, [pages, blocksMap]);
-
-  const snapshotVisibleBlocks = () => {
-    const map = new Map<string, number>();
-    document.querySelectorAll<HTMLElement>('.block-editable[data-bid]').forEach((node) => {
-      map.set(`${node.dataset.bid}:${node.dataset.sliceStart}`, node.getBoundingClientRect().top);
-    });
-    return map;
-  };
+  }, [pages, onSpreadChange, book.style.toc, grid.foldPanels, singlePage]);
 
   // 60fps 间距拖拽（pointermove 原地更新，松手提交重排）
   const startGapDrag = (e: React.PointerEvent<HTMLDivElement>, kind: 'para' | 'break') => {
@@ -1131,112 +1075,15 @@ export function BookSpreadCanvas({
         <p
           data-bid={item.blockId}
           data-slice-start={item.sliceStart}
-          contentEditable={mode === 'text' ? 'plaintext-only' : false}
-          suppressContentEditableWarning
-          onInput={(e) => {
-            const key = JSON.stringify([book.id, item.chapterId, item.blockId, item.sliceStart, item.sliceEnd]);
-            keepParagraphDraft(key, item.raw, e.currentTarget.innerText);
-          }}
-          onFocus={(e) => {
-            if (mode !== 'text') return;
-            const chBlocks = blocksMap[item.chapterId] ?? [];
-            const blk = chBlocks.find((b) => b.id === item.blockId);
-            if (blk) {
-              const raw = blk.raw.slice(item.sliceStart, item.sliceEnd);
-              const key = JSON.stringify([book.id, item.chapterId, item.blockId, item.sliceStart, item.sliceEnd]);
-              const recovered = recoverParagraphDraft(key, raw);
-              e.currentTarget.textContent = recovered ?? raw;
-              if (recovered !== undefined) onToast('已找回本标签页尚未提交的段落草稿');
-            }
-          }}
-          onKeyDown={(e) => {
-            if (mode !== 'text' || e.nativeEvent.isComposing) return;
-            const chBlocks = [...(blocksMap[item.chapterId] ?? [])];
-            const bIdx = chBlocks.findIndex((b) => b.id === item.blockId);
-            if (bIdx < 0) return;
-
-            if (e.key === 'Enter' && !e.shiftKey) {
+          tabIndex={mode === 'text' ? 0 : undefined}
+          onClick={mode === 'text' ? () => setEditing({
+            chapterId: item.chapterId, blockId: item.blockId, offset: item.sliceStart,
+          }) : undefined}
+          onKeyDown={e => {
+            if (mode === 'text' && e.key === 'Enter') {
               e.preventDefault();
-              const sel = window.getSelection();
-              const pos = sel && sel.rangeCount ? sel.getRangeAt(0).startOffset : (e.currentTarget.textContent ?? '').length;
-              const edited = e.currentTarget.innerText;
-              const blk = chBlocks[bIdx];
-              const fullText = blk.raw.slice(0, item.sliceStart) + edited + blk.raw.slice(item.sliceEnd);
-              const absPos = item.sliceStart + pos;
-              const before = fullText.slice(0, absPos);
-              const after = fullText.slice(absPos);
-              const newId = `blk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-
-              oldBlockTopsRef.current = snapshotVisibleBlocks();
-              newBlockIdRef.current = newId;
-              suppressBlurRef.current = true;
-
-              if (before.trim() === '----' || before.trim() === '---') {
-                chBlocks.splice(
-                  bIdx,
-                  1,
-                  { id: `sb-${Date.now()}`, type: 'scene-break', raw: '' },
-                  { id: newId, type: 'paragraph', raw: after },
-                );
-                onToast('已转换为场景转场符');
-              } else {
-                chBlocks[bIdx] = { ...blk, raw: before };
-                chBlocks.splice(bIdx + 1, 0, { id: newId, type: 'paragraph', raw: after });
-              }
-              pendingFocusRef.current = { chapterId: item.chapterId, blockId: newId, offset: 0 };
-              onUpdateChapterBlocks(item.chapterId, chBlocks);
-              return;
+              setEditing({ chapterId: item.chapterId, blockId: item.blockId, offset: item.sliceStart });
             }
-
-            if (e.key === 'Backspace') {
-              const sel = window.getSelection();
-              const atStart = sel && sel.isCollapsed && sel.rangeCount && sel.getRangeAt(0).startOffset === 0 && item.sliceStart === 0;
-              if (atStart && bIdx > 0) {
-                e.preventDefault();
-                const prevBlk = chBlocks[bIdx - 1];
-                const blk = chBlocks[bIdx];
-                const fullCur = e.currentTarget.innerText + blk.raw.slice(item.sliceEnd);
-
-                oldBlockTopsRef.current = snapshotVisibleBlocks();
-                newBlockIdRef.current = null;
-                suppressBlurRef.current = true;
-
-                if (prevBlk.type === 'paragraph') {
-                  const joinOffset = prevBlk.raw.length;
-                  chBlocks[bIdx - 1] = { ...prevBlk, raw: prevBlk.raw + fullCur };
-                  chBlocks.splice(bIdx, 1);
-                  pendingFocusRef.current = { chapterId: item.chapterId, blockId: prevBlk.id, offset: joinOffset };
-                } else if (prevBlk.type === 'scene-break') {
-                  chBlocks.splice(bIdx - 1, 1);
-                  pendingFocusRef.current = { chapterId: item.chapterId, blockId: blk.id, offset: 0 };
-                }
-                onUpdateChapterBlocks(item.chapterId, chBlocks);
-              }
-            }
-          }}
-          onBlur={(e) => {
-            const editedText = e.currentTarget.innerText;
-            const chBlocks = [...(blocksMap[item.chapterId] ?? [])];
-            const bIdx = chBlocks.findIndex((b) => b.id === item.blockId);
-            const fullRaw = bIdx >= 0 ? chBlocks[bIdx].raw : item.raw;
-            if (suppressBlurRef.current) return;
-            if (mode !== 'text' || bIdx < 0) {
-              e.currentTarget.innerHTML = formatInlineCollapsed(fullRaw, bodyPx, item.sliceStart, item.sliceEnd);
-              return;
-            }
-            const blk = chBlocks[bIdx];
-            const updated = blk.raw.slice(0, item.sliceStart) + editedText + blk.raw.slice(item.sliceEnd);
-            // 无论文字是否改动，失焦后都基于整段上下文恢复行内样式，跨页加粗/斜体不断裂
-            e.currentTarget.innerHTML = formatInlineCollapsed(
-              updated,
-              bodyPx,
-              item.sliceStart,
-              item.sliceStart + editedText.length,
-            );
-            if (updated === blk.raw) return;
-            if (updated.trim() === '') chBlocks.splice(bIdx, 1);
-            else chBlocks[bIdx] = { ...blk, raw: updated };
-            onUpdateChapterBlocks(item.chapterId, chBlocks);
           }}
           className={`prose-cn block-editable ${bodyFontClass}`}
           style={{
@@ -1458,6 +1305,15 @@ export function BookSpreadCanvas({
 
   return (
     <div ref={spreadViewRef} className="w-full max-w-[920px] flex flex-col items-center gap-3.5">
+      {editing && (
+        <ParagraphEditor key={editing.blockId} bookId={book.id} position={editing}
+          blocks={blocksMap[editing.chapterId]} onClose={() => setEditing(null)}
+          onCommit={(blocks, target, keepEditing) => {
+            pendingPosition.current = target;
+            setEditing(keepEditing ? target : null);
+            onUpdateChapterBlocks(editing.chapterId, blocks);
+          }} />
+      )}
       {/* 隐藏离屏分页测量盒 */}
       <div
         ref={measureRef}

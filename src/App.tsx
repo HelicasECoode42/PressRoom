@@ -99,7 +99,7 @@ const ROLE_LABELS: Record<TextRoleId, string> = {
 
 const EDIT_MODES: Array<{ id: CanvasEditMode; label: string; hint: string }> = [
   { id: 'preview', label: '纯预览', hint: '浏览器编辑预览，支持 ← → 翻页。印刷版请查看 PDF 校样。' },
-  { id: 'text', label: '改文字', hint: '点段落展开 **加粗**/[^1]，回车拆段、退格合并自动前补' },
+  { id: 'text', label: '改文字', hint: '点击任意页编辑整段，选中文字或直接为整段设置格式' },
   { id: 'spacing', label: '调间距', hint: '60fps 上下拉动段落间/转场蓝色条，松手自动重排' },
   { id: 'decor', label: '调装饰', hint: '文字层彻底穿透，水印在文字下方也能直接拖' },
 ];
@@ -419,7 +419,7 @@ export default function App() {
         return;
       }
       const el = document.activeElement as HTMLElement | null;
-      if (guideOpen || vaultOpen || shelfOpen || importOpen) return;
+      if (guideOpen || vaultOpen || shelfOpen || importOpen || document.querySelector('dialog[open]')) return;
       const typing = !!el && (el.matches('input, textarea, select') || el.isContentEditable);
       const isUndo = (e.key === 'z' || e.key === 'Z') && (e.metaKey || e.ctrlKey) && !e.shiftKey;
       if (isUndo && !typing) {

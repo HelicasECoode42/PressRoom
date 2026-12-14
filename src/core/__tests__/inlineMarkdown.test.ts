@@ -38,6 +38,7 @@ describe('inlineMarkdown shared tokenizer', () => {
     expect(spans.some((s) => s.kind === 'text' && s.text === '加粗斜体' && s.style.bold && s.style.italic)).toBe(true);
     expect(spans.some((s) => s.kind === 'text' && s.text === '高亮加粗' && s.style.bold && s.style.highlight)).toBe(true);
 
+    expect(spans).toContainEqual(expect.objectContaining({ text: '斜体', style: { bold: true, italic: true } }));
     const typ = renderInlineToTypst(raw, { strongColor: '#15803d' });
     expect(typ).toContain('#text(fill: rgb("#15803d"), weight: "bold")[#emph[加粗斜体]]');
     expect(typ).toContain('#highlight(fill: rgb("#fef08a"))[高亮加粗]');

@@ -268,7 +268,7 @@ export function useBookPagination(
       const bodyHeight = columnHeight - footnoteSpace;
       const measurePara = (fullRaw: string, sliceStart: number, sliceEnd: number, continuation: boolean) =>
         measureHtml(
-          `<p class="prose-cn ${bodyFontClass}" style="font-size:${bodyPx}px;line-height:${book.style.typography.leadingRatio};text-indent:${continuation ? 0 : book.style.typography.firstLineIndentEm}em;font-weight:${r.body.fontWeight}">${formatInlineCollapsed(fullRaw, bodyPx, sliceStart, sliceEnd) || '&nbsp;'}</p>`,
+          `<p class="prose-cn ${bodyFontClass}" style="font-size:${bodyPx}px;line-height:${book.style.typography.leadingRatio};text-indent:${continuation ? 0 : book.style.typography.firstLineIndentEm}em;font-weight:${r.body.fontWeight};letter-spacing:${r.body.trackingEm ?? 0}em;text-align:${r.body.align}">${formatInlineCollapsed(fullRaw, bodyPx, sliceStart, sliceEnd) || '&nbsp;'}</p>`,
         );
 
       const remainingAfterPreface = bodyHeight - headerH - prefaceH;
@@ -510,7 +510,7 @@ export function useBookPagination(
     const blockLocations: Record<string, BlockLocation[]> = {};
     nextPages.forEach((pg) => {
       const spreadIdx = views.viewForPage(pg.pageNumber);
-      const items = pg.heading ? [pg.heading, ...pg.columns.flat()] : pg.columns.flat();
+      const items = [...(pg.heading ? [pg.heading] : []), ...(pg.prefaceBlocks ?? []), ...pg.columns.flat()];
       for (const it of items) {
         (blockLocations[it.blockId] ??= []).push({
             chapterId: it.chapterId,

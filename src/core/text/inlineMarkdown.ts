@@ -1,12 +1,4 @@
-/**
- * 共享行内 Markdown 解析器与渲染器（预览分页与 Typst PDF 的唯一真相源）：
- * - 先对整段原始文本解析成带 UTF-16 偏移 [start, end] 的样式片段流（支持嵌套：**加粗**、*斜体*、==高亮==、~~删除线~~、[^n] 脚注）；
- * - 跨页切片渲染时基于整段解析结果裁剪 [sliceStart, sliceEnd]，因此：
- *   1) 跨页加粗/斜体永不掉渲染、永不露出裸星号；
- *   2) 分页二分测高时，前缀切片天然继承外层样式，高度函数严格单调递增；
- *   3) 预览与 Typst PDF 共用同一套语法解析，嵌套标记与未闭合符号行为完全一致。
- */
-
+/** 解析整段，使用 UTF-16 偏移裁剪页面片段。预览与 Typst 共用样式范围。 */
 export interface InlineStyleFlags {
   bold?: boolean;
   italic?: boolean;
@@ -24,10 +16,12 @@ function findClosingDelimiter(raw: string, from: number, end: number, delim: str
     if (delim === '*' && raw[i] === '\n') return -1;
     if (raw.startsWith(delim, i)) {
       // 单星号斜体不能把 ** 当成闭合单星号
-      if (delim === '*' && raw[i + 1] === '*') {
+      if (delim === '*' && i + 1 < end && raw[i + 1] === '*') {
         i += 2;
         continue;
       }
+      // **外层 *内层*** 的闭合星号按从内到外的顺序配对。
+      if (delim === '**' && i + 2 < end && raw[i + 2] === '*' && /(^|[^*])\*[^*]+$/.test(raw.slice(from, i))) return i + 1;
       if (i > from) return i;
     }
     i++;
