@@ -98,8 +98,8 @@ const ROLE_LABELS: Record<TextRoleId, string> = {
 };
 
 const EDIT_MODES: Array<{ id: CanvasEditMode; label: string; hint: string }> = [
-  { id: 'preview', label: '纯预览', hint: '浏览器编辑预览，支持 ← → 翻页。印刷版请查看 PDF 校样。' },
-  { id: 'text', label: '改文字', hint: '点击任意页编辑整段，选中文字或直接为整段设置格式' },
+  { id: 'preview', label: '纯预览', hint: '快速编辑预览（与 PDF 约差 1–2 行），支持 ← → 翻页，送印前请看右上角「PDF 校样与导出」' },
+  { id: 'text', label: '改文字', hint: '点段落展开 Markdown 原文直接修改，跨页自动顺流；Ctrl+A 选整段，Ctrl+B/I 设格式' },
   { id: 'spacing', label: '调间距', hint: '60fps 上下拉动段落间/转场蓝色条，松手自动重排' },
   { id: 'decor', label: '调装饰', hint: '文字层彻底穿透，水印在文字下方也能直接拖' },
 ];
@@ -1177,9 +1177,9 @@ export default function App() {
 
           <button
             data-tour="export"
-            onClick={() => void handleExportPdf()}
+            onClick={() => void handleExportPdf(true)}
             disabled={compilingPdf}
-            title={compilingMsg || '生成并查看送印校样'}
+            title={compilingMsg || '生成并查看送印校样（自动定位到当前页）'}
             className="px-3 py-1 rounded-md bg-stone-900 text-white hover:bg-stone-800 disabled:opacity-50 font-medium flex items-center gap-1"
           >
             <Download className="w-3.5 h-3.5" />
@@ -1578,8 +1578,6 @@ export default function App() {
                 </button>
               ))}
             </div>
-            <button className="rounded-full border border-stone-400 px-3 py-1 text-xs"
-              disabled={compilingPdf} onClick={() => void handleExportPdf(true)}>精确预览</button>
             <span className="text-xs text-stone-500">{EDIT_MODES.find((m) => m.id === mode)?.hint}</span>
             <output aria-label="全书字数" className="text-xs tabular-nums text-stone-600"
               title="正文与书信：汉字逐字计算，其他连续字母或数字按词计算。">
@@ -1769,7 +1767,7 @@ export default function App() {
                   </div>
                 )}
 
-                <p className="text-xs text-stone-500">{grid.isFold ? '按折面计数' : printedPages ? '按当前 PDF 计页' : '画布估算页数 · 精确预览后更新'}</p>
+                <p className="text-xs text-stone-500">{grid.isFold ? '按折面计数' : printedPages ? '按当前 PDF 计页' : '画布估算页数 · PDF 校样后更新'}</p>
                 <PrintSpecCard
                   paper={activeBook.style.paper}
                   spec={printSpec}

@@ -1,146 +1,382 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, type CSSProperties, type RefObject } from 'react';
 import type { ContentBlock } from '../../core/schema/types';
 import { keepParagraphDraft, recoverParagraphDraft } from './paragraphDraft';
 
-export interface EditPosition { chapterId: string; blockId: string; offset: number }
+export interface EditPosition {
+  chapterId: string;
+  blockId: string;
+  offset: number;
+  preferPreviousSlice?: boolean;
+}
+export type FormatSelection = (mark: string) => void;
+
+export function placeCaretAtOffset(el: HTMLElement, targetOffset: number) {
+  const sel = window.getSelection();
+  if (!sel) return;
+  const clamped = Math.max(0, targetOffset);
+  if (el.firstChild && el.firstChild.nodeType === Node.TEXT_NODE) {
+    const len = el.firstChild.textContent?.length ?? 0;
+    sel.collapse(el.firstChild, Math.min(clamped, len));
+    return;
+  }
+  if (!el.firstChild) {
+    sel.collapse(el, 0);
+    return;
+  }
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let remaining = clamped;
+  let lastNode: Node | null = null;
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    const len = node.textContent?.length ?? 0;
+    if (remaining <= len) {
+      sel.collapse(node, remaining);
+      return;
+    }
+    remaining -= len;
+    lastNode = node;
+  }
+  if (lastNode) {
+    sel.collapse(lastNode, lastNode.textContent?.length ?? 0);
+  } else {
+    sel.collapse(el, 0);
+  }
+}
+
+export function getLocalSelectionOffsets(el: HTMLElement): [number, number] | null {
+  const sel = window.getSelection();
+  if (!sel?.rangeCount || !el.contains(sel.anchorNode) || !el.contains(sel.focusNode)) return null;
+  const range = sel.getRangeAt(0);
+  const prefix = range.cloneRange();
+  prefix.selectNodeContents(el);
+  prefix.setEnd(range.startContainer, range.startOffset);
+  const from = prefix.toString().length;
+  return [from, from + range.toString().length];
+}
+
+export function wrapWithMarkdown(raw: string, from: number, to: number, mark: string): { nextRaw: string; nextFrom: number; nextTo: number } {
+  const selected = raw.slice(from, to);
+  const wrapped =
+    selected.length > mark.length * 2 &&
+    selected.startsWith(mark) &&
+    selected.endsWith(mark) &&
+    !(mark === '*' && selected.startsWith('**') && !selected.startsWith('***'));
+  const result = wrapped ? selected.slice(mark.length, -mark.length) : mark + selected + mark;
+  return {
+    nextRaw: raw.slice(0, from) + result + raw.slice(to),
+    nextFrom: from,
+    nextTo: from + result.length,
+  };
+}
 
 interface Props {
   bookId: string;
-  position: EditPosition;
+  chapterId: string;
   blocks: ContentBlock[];
-  onClose: () => void;
-  onCommit: (blocks: ContentBlock[], next: EditPosition | null, continueEditing: boolean) => void;
+  block: ContentBlock;
+  raw: string;
+  start: number;
+  end: number;
+  html: string;
+  editable: boolean;
+  isWholeSelected: boolean;
+  className: string;
+  style: CSSProperties;
+  formatRef: RefObject<FormatSelection | null>;
+  transferringFocusRef: RefObject<boolean>;
+  onLiveDraft: (draft: { chapterId: string; blockId: string; raw: string } | null, caret?: EditPosition) => void;
+  onSelectWholeParagraph: (target: { chapterId: string; blockId: string } | null) => void;
+  onNavigateSlice: (pos: EditPosition) => void;
+  onCommit: (blocks: ContentBlock[], next?: EditPosition) => void;
+  onFormatExternal: (mark: string) => void;
 }
 
-export function ParagraphEditor({ bookId, position, blocks, onClose, onCommit }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const field = useRef<HTMLTextAreaElement>(null);
-  const index = blocks.findIndex(b => b.id === position.blockId);
-  const block = blocks[index];
-  const key = JSON.stringify([bookId, position.chapterId, position.blockId]);
-  const [draft] = useState(() => recoverParagraphDraft(key, block.raw));
-  const [raw, setRaw] = useState(draft ?? block.raw);
-  const [notes, setNotes] = useState(block.footnotes ?? {});
-  const ids = [...new Set(Array.from(raw.matchAll(/\[\^(\d+)\]/g), m => Number(m[1])))];
+// The browser owns the focused text node for the active page slice.
+// Edits reflow live across page boundaries via liveDraft while keeping
+// selection, Backspace, Arrow navigation and formatting anchored to raw offsets.
+export function ParagraphEditor({
+  bookId,
+  chapterId,
+  blocks,
+  block,
+  raw,
+  start,
+  end,
+  html,
+  editable,
+  isWholeSelected,
+  className,
+  style,
+  formatRef,
+  transferringFocusRef,
+  onLiveDraft,
+  onSelectWholeParagraph,
+  onNavigateSlice,
+  onCommit,
+  onFormatExternal,
+}: Props) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const editing = useRef(false);
+  const composing = useRef(false);
+  const reflowTimer = useRef<number | null>(null);
+  const key = JSON.stringify([bookId, chapterId, block.id]);
+  const storedRaw = block.raw;
+  const fragment = raw.slice(start, end);
+  const isCrossPage = start > 0 || end < raw.length;
+
+  useEffect(() => {
+    return () => {
+      if (reflowTimer.current !== null) window.clearTimeout(reflowTimer.current);
+    };
+  }, []);
 
   useLayoutEffect(() => {
-    const modal = dialog.current!;
-    const text = field.current!;
-    modal.showModal();
-    text.focus();
-    text.setSelectionRange(position.offset, position.offset);
-    if (position.offset > 0) {
-      const full = text.value;
-      text.value = full.slice(0, position.offset);
-      const top = text.scrollHeight - text.clientHeight / 2;
-      text.value = full;
-      text.setSelectionRange(position.offset, position.offset);
-      text.scrollTop = top;
+    const el = ref.current;
+    if (!el) return;
+    if (!editing.current) {
+      el.innerHTML = html;
+    } else if (!composing.current) {
+      if (el.textContent !== fragment || el.childElementCount > 0) {
+        el.textContent = fragment;
+      }
     }
-    return () => modal.close();
-  }, [position]);
+  }, [html, editable, fragment]);
 
-  function cancel() {
-    keepParagraphDraft(key, block.raw, block.raw);
-    onClose();
+  function clearTimer() {
+    if (reflowTimer.current !== null) {
+      window.clearTimeout(reflowTimer.current);
+      reflowTimer.current = null;
+    }
+  }
+
+  function currentRaw() {
+    const el = ref.current;
+    if (!el) return raw;
+    // Normalize trailing newline quirks in plaintext-only contentEditable
+    const text = el.textContent ?? '';
+    return raw.slice(0, start) + text + raw.slice(end);
+  }
+
+  function rawSelection(): [number, number] {
+    if (isWholeSelected) return [0, currentRaw().length];
+    const el = ref.current;
+    if (!el) return [start, start];
+    const local = getLocalSelectionOffsets(el);
+    if (!local) return [start, start];
+    return [start + local[0], start + local[1]];
+  }
+
+  function finish(restoreHtml = true) {
+    clearTimer();
+    const el = ref.current;
+    editing.current = false;
+    composing.current = false;
+    formatRef.current = null;
+    keepParagraphDraft(key, storedRaw, storedRaw);
+    if (el && restoreHtml) {
+      el.innerHTML = html;
+    }
+  }
+
+  function scheduleLiveReflow(nextRaw: string) {
+    clearTimer();
+    reflowTimer.current = window.setTimeout(() => {
+      reflowTimer.current = null;
+      if (!editing.current || composing.current) return;
+      const [from] = rawSelection();
+      onLiveDraft({ chapterId, blockId: block.id, raw: nextRaw }, { chapterId, blockId: block.id, offset: from });
+    }, 120);
+  }
+
+  function commit(nextRaw: string, action: 'save' | 'split' | 'join' = 'save', explicitTarget?: EditPosition) {
+    clearTimer();
+    const next = [...blocks];
+    const i = next.findIndex((b) => b.id === block.id);
+    if (i < 0) return;
+    const [from, to] = rawSelection();
+    let target: EditPosition | undefined = explicitTarget;
+    next[i] = { ...block, raw: nextRaw };
+    if (action === 'split') {
+      const before = nextRaw.slice(0, from);
+      const id = 'blk-' + crypto.randomUUID();
+      next[i] = /^-{3,}$/.test(before.trim())
+        ? { id: block.id, type: 'scene-break', raw: '' }
+        : { ...block, raw: before };
+      next.splice(i + 1, 0, { ...block, id, raw: nextRaw.slice(to) });
+      target = { chapterId, blockId: id, offset: 0 };
+    } else if (action === 'join') {
+      const prev = next[i - 1];
+      if (prev?.type === 'paragraph') {
+        next.splice(i - 1, 2, { ...prev, raw: prev.raw + nextRaw, footnotes: { ...prev.footnotes, ...block.footnotes } });
+        target = { chapterId, blockId: prev.id, offset: prev.raw.length };
+      } else if (prev?.type === 'scene-break') {
+        next.splice(i - 1, 1);
+        target = { chapterId, blockId: block.id, offset: 0 };
+      } else return;
+    } else if (!nextRaw.trim()) {
+      next.splice(i, 1);
+    }
+    finish(action === 'save' && !explicitTarget);
+    onSelectWholeParagraph(null);
+    onLiveDraft(null);
+    if (action !== 'save' || nextRaw !== storedRaw) {
+      onCommit(next, target);
+    }
   }
 
   function format(mark: string) {
-    const text = field.current!;
-    let { selectionStart: start, selectionEnd: end, value } = text;
-    if (start === end) { start = 0; end = value.length; }
-    const selected = value.slice(start, end);
-    const wrapped = selected.length > mark.length * 2 && selected.startsWith(mark) && selected.endsWith(mark)
-      && !(mark === '*' && selected.startsWith('**') && !selected.startsWith('***'));
-    const result = wrapped ? selected.slice(mark.length, -mark.length) : mark + selected + mark;
-    text.setRangeText(result, start, end, 'select');
-    text.focus();
-    setRaw(text.value);
-    keepParagraphDraft(key, block.raw, text.value);
-  }
-
-  function save(action: 'apply' | 'split' | 'join') {
-    const { value, selectionStart: start, selectionEnd: end } = field.current!;
-    const next = [...blocks];
-    let target: EditPosition | null = { ...position, offset: start };
-    const footnotes = Object.fromEntries(ids.filter(id => notes[id]?.trim()).map(id => [id, notes[id]]));
-    const changed = JSON.stringify(footnotes) !== JSON.stringify(block.footnotes ?? {});
-    next[index] = { ...block, raw: value, footnotes };
-    // 同章内相同编号共用注释。
-    if (changed) for (const [i, other] of blocks.entries()) {
-      if (i === index || !other.raw.includes('[^')) continue;
-      const copy = { ...other.footnotes };
-      for (const id of ids) if (other.raw.includes('[^' + id + ']')) {
-        if (footnotes[id]) copy[id] = footnotes[id];
-        else delete copy[id];
-      }
-      next[i] = { ...other, footnotes: copy };
+    const full = currentRaw();
+    let [from, to] = rawSelection();
+    if (from === to) {
+      from = 0;
+      to = full.length;
     }
-    if (action === 'split') {
-      const before = value.slice(0, start);
-      const id = 'blk-' + crypto.randomUUID();
-      next[index] = /^-{3,}$/.test(before.trim())
-        ? { id: block.id, type: 'scene-break', raw: '' } : { ...block, raw: before, footnotes };
-      next.splice(index + 1, 0, { id, type: 'paragraph', raw: value.slice(end), footnotes });
-      target = { ...position, blockId: id, offset: 0 };
-    } else if (action === 'join') {
-      const previous = next[index - 1];
-      if (previous?.type === 'paragraph') {
-        next.splice(index - 1, 2, { ...previous, raw: previous.raw + value, footnotes: { ...previous.footnotes, ...footnotes } });
-        target = { ...position, blockId: previous.id, offset: previous.raw.length };
-      } else if (previous?.type === 'scene-break') next.splice(index - 1, 1);
-      else return;
-    } else if (!value.trim()) {
-      next.splice(index, 1);
-      target = null;
-    }
-    keepParagraphDraft(key, block.raw, block.raw);
-    if (action === 'apply' && !changed && value === block.raw && value.trim()) onClose();
-    else onCommit(next, target, action !== 'apply');
+    if (!to) return;
+    const { nextRaw, nextTo } = wrapWithMarkdown(full, from, to, mark);
+    commit(nextRaw, 'save', { chapterId, blockId: block.id, offset: nextTo });
   }
 
   return (
-    <dialog ref={dialog} aria-label="编辑完整段落" onCancel={cancel}
-      className="m-auto w-[min(92vw,44rem)] rounded-xl p-5 shadow-xl backdrop:bg-black/30">
-      <div className="flex items-center justify-between gap-3 mb-3">
-        <strong>编辑完整段落</strong>
-        <div className="flex flex-wrap gap-3 text-sm">
-          {([['加粗','**'],['斜体','*'],['高亮','=='],['删除线','~~']] as const).map(([label, mark]) =>
-            <button key={mark} onClick={() => format(mark)}>{label}</button>)}
-        </div>
-      </div>
-      <textarea ref={field} aria-label="段落原文" defaultValue={draft ?? block.raw}
-        className="w-full h-[42dvh] resize-y rounded border border-stone-300 p-3 leading-7"
-        onInput={e => {
-          setRaw(e.currentTarget.value);
-          keepParagraphDraft(key, block.raw, e.currentTarget.value);
-        }}
-        onKeyDown={e => {
-          if (e.nativeEvent.isComposing) return;
-          const command = e.metaKey || e.ctrlKey;
-          const k = e.key.toLowerCase();
-          if (command && (k === 'b' || k === 'i')) {
-            e.preventDefault();
-            format(k === 'b' ? '**' : '*');
-          } else if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            save(command ? 'apply' : 'split');
-          } else if (e.key === 'Backspace' && e.currentTarget.selectionEnd === 0) {
-            e.preventDefault();
-            save('join');
+    <p
+      ref={ref}
+      data-bid={block.id}
+      data-chapter-id={chapterId}
+      data-slice-start={start}
+      data-slice-end={end}
+      contentEditable={editable ? 'plaintext-only' : false}
+      suppressContentEditableWarning
+      className={`${className}${isWholeSelected ? ' bg-sky-100/80 ring-1 ring-sky-400/70 rounded-[2px]' : ''}`}
+      style={style}
+      onMouseDown={() => {
+        if (isWholeSelected) onSelectWholeParagraph(null);
+      }}
+      onFocus={(e) => {
+        if (!editable) return;
+        const el = e.currentTarget;
+        const clickedLocal = getLocalSelectionOffsets(el);
+        editing.current = true;
+        formatRef.current = format;
+        const draft = recoverParagraphDraft(key, storedRaw);
+        const suffix = raw.slice(end);
+        const text =
+          draft && draft !== raw && draft.startsWith(raw.slice(0, start)) && draft.endsWith(suffix)
+            ? draft.slice(start, draft.length - suffix.length)
+            : fragment;
+        if (el.textContent !== text || el.childElementCount > 0) {
+          el.textContent = text;
+          if (clickedLocal && !transferringFocusRef.current) {
+            placeCaretAtOffset(el, Math.min(text.length, clickedLocal[0]));
           }
-        }} />
-      {ids.map(id => <label key={id} className="flex items-center gap-2 text-sm my-1">
-        脚注 {id}
-        <input value={notes[id] ?? ''} className="flex-1 min-w-0 border rounded p-1"
-          placeholder="输入注释，留空只显示上标"
-          onChange={e => setNotes({ ...notes, [id]: e.target.value })} />
-      </label>)}
-      <p className="my-2 text-xs text-stone-500">未选中文字时格式应用于整段。回车拆段，Shift + 回车换行，段首退格合并。{draft !== undefined && '已恢复草稿。'}</p>
-      <div className="flex justify-end gap-4 text-sm">
-        <button onClick={cancel}>取消</button>
-        <button className="bg-stone-900 text-white rounded px-4 py-2" onClick={() => save('apply')}>应用修改</button>
-      </div>
-    </dialog>
+        }
+      }}
+      onCompositionStart={() => {
+        composing.current = true;
+        clearTimer();
+      }}
+      onCompositionEnd={() => {
+        composing.current = false;
+        const nextRaw = currentRaw();
+        keepParagraphDraft(key, storedRaw, nextRaw);
+        scheduleLiveReflow(nextRaw);
+      }}
+      onInput={() => {
+        if (isWholeSelected) onSelectWholeParagraph(null);
+        const nextRaw = currentRaw();
+        keepParagraphDraft(key, storedRaw, nextRaw);
+        if (!composing.current) {
+          scheduleLiveReflow(nextRaw);
+        }
+      }}
+      onBlur={() => {
+        if (transferringFocusRef.current) {
+          clearTimer();
+          editing.current = false;
+          if (ref.current) ref.current.innerHTML = html;
+          return;
+        }
+        if (editing.current) {
+          commit(currentRaw());
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || composing.current) return;
+        const cmd = e.ctrlKey || e.metaKey;
+        const k = e.key.toLowerCase();
+
+        // Whole-paragraph selection on cross-page paragraphs
+        if (cmd && k === 'a' && isCrossPage) {
+          e.preventDefault();
+          onSelectWholeParagraph({ chapterId, blockId: block.id });
+          return;
+        }
+
+        if (isWholeSelected && (e.key === 'Backspace' || e.key === 'Delete')) {
+          e.preventDefault();
+          commit('');
+          return;
+        }
+
+        if (cmd && (k === 'b' || k === 'i')) {
+          e.preventDefault();
+          onFormatExternal(k === 'b' ? '**' : '*');
+          return;
+        }
+
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onSelectWholeParagraph(null);
+          onLiveDraft(null);
+          finish(true);
+          ref.current?.blur();
+          return;
+        }
+
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          commit(currentRaw(), cmd ? 'save' : 'split');
+          return;
+        }
+
+        const [from, to] = rawSelection();
+        const collapsed = from === to;
+
+        if (e.key === 'Backspace' && collapsed) {
+          if (from === 0) {
+            e.preventDefault();
+            commit(currentRaw(), 'join');
+            return;
+          }
+          // At the very start of a continuation slice: seamlessly delete the last char of the previous page slice!
+          if (start > 0 && from === start) {
+            e.preventDefault();
+            clearTimer();
+            const full = currentRaw();
+            const nextRaw = full.slice(0, start - 1) + full.slice(start);
+            keepParagraphDraft(key, storedRaw, nextRaw);
+            onLiveDraft(
+              { chapterId, blockId: block.id, raw: nextRaw },
+              { chapterId, blockId: block.id, offset: start - 1, preferPreviousSlice: true },
+            );
+            return;
+          }
+        }
+
+        // Cross-page arrow navigation across slices of the same paragraph
+        if (collapsed && e.key === 'ArrowLeft' && start > 0 && from === start) {
+          e.preventDefault();
+          onNavigateSlice({ chapterId, blockId: block.id, offset: start, preferPreviousSlice: true });
+          return;
+        }
+        if (collapsed && e.key === 'ArrowRight' && end < raw.length && to === end) {
+          e.preventDefault();
+          onNavigateSlice({ chapterId, blockId: block.id, offset: end });
+          return;
+        }
+
+        if (isWholeSelected && !cmd && e.key.length === 1) {
+          onSelectWholeParagraph(null);
+        }
+      }}
+    />
   );
 }

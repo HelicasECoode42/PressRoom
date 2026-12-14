@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { illustrationBox } from '../core/grid/illustration';
 import { calculateGridMetrics } from '../core/grid/gridCalculator';
 import { computeFoldSideLayout } from '../core/grid/foldLayout';
@@ -16,7 +16,13 @@ import { EASE_OUT, getMotionDuration, prefersReducedMotion } from './motion';
 import { escapeHtml, getFontCssClass } from './book/previewText';
 import { safeColor } from '../core/schema/sanitize';
 import { useBookPagination, type PaginatedPage, type PaginationInfo } from './book/useBookPagination';
-import { ParagraphEditor, type EditPosition } from './book/ParagraphEditor';
+import {
+  ParagraphEditor,
+  placeCaretAtOffset,
+  wrapWithMarkdown,
+  type EditPosition,
+  type FormatSelection,
+} from './book/ParagraphEditor';
 import { footnoteMark } from '../core/text/inlineMarkdown';
 import { renderInlineSliceToHtml } from '../core/text/inlineMarkdown';
 import { PageGuides } from './book/PageGuides';
@@ -88,10 +94,31 @@ export function BookSpreadCanvas({
   const [liveResizeBadge, setLiveResizeBadge] = useState<{ layerId: string; sizeMm: number } | null>(null);
   const [liveImgResize, setLiveImgResize] = useState<{ blockId: string; widthPercent: number } | null>(null);
 
-  const [editing, setEditing] = useState<EditPosition | null>(null);
+  const formatRef = useRef<FormatSelection | null>(null);
   const pendingPosition = useRef<EditPosition | null>(null);
+  const transferringFocusRef = useRef(false);
+  const [liveDraft, setLiveDraft] = useState<{ chapterId: string; blockId: string; raw: string } | null>(null);
+  const [wholeSelected, setWholeSelected] = useState<{ chapterId: string; blockId: string } | null>(null);
   const prevSingleRef = useRef(singlePage);
   const prevRightRectRef = useRef<DOMRect | null>(null);
+
+  useEffect(() => {
+    if (mode !== 'text') {
+      setLiveDraft(null);
+      setWholeSelected(null);
+    }
+  }, [mode, book.id]);
+
+  const effectiveBlocksMap = useMemo(() => {
+    if (!liveDraft) return blocksMap;
+    const list = blocksMap[liveDraft.chapterId];
+    if (!list) return blocksMap;
+    const idx = list.findIndex((b) => b.id === liveDraft.blockId);
+    if (idx < 0 || list[idx].raw === liveDraft.raw) return blocksMap;
+    const nextList = [...list];
+    nextList[idx] = { ...list[idx], raw: liveDraft.raw };
+    return { ...blocksMap, [liveDraft.chapterId]: nextList };
+  }, [blocksMap, liveDraft]);
 
   const grid = calculateGridMetrics(book.style);
   const mm = measuredPageW / grid.sheetWidthMm;
@@ -139,7 +166,7 @@ export function BookSpreadCanvas({
   }, [singlePage, grid.isFold, grid.foldPanels, grid.sheetWidthMm, grid.sheetHeightMm]);
 
   const { pages, chapterStarts } = useBookPagination(
-    book, blocksMap, allFonts, decorUploadUrls, grid, mm, singlePage, measureRef, formatInlineCollapsed, onPaginationComputed,
+    book, effectiveBlocksMap, allFonts, decorUploadUrls, grid, mm, singlePage, measureRef, formatInlineCollapsed, onPaginationComputed,
   );
 
   // 审稿问题点击回跳：定位并高亮闪烁对应段落
@@ -206,17 +233,136 @@ export function BookSpreadCanvas({
     };
   }, [singlePage, grid.isFold, grid.sheetWidthMm, grid.sheetHeightMm]);
 
-  // 保存后按原稿位置查找新的页码，分页变化不改变选区。
-  useEffect(() => {
-    const pos = pendingPosition.current;
-    if (!pos) return;
-    const page = [...pages].reverse().find(pg => pg.columns.some(col => col.some(item =>
-      item.blockId === pos.blockId && item.sliceStart <= pos.offset)));
-    if (page) {
-      pendingPosition.current = null;
-      onSpreadChange(pageViews(book.style.toc, grid.foldPanels, singlePage).viewForPage(page.pageNumber));
+  const focusEditPosition = useCallback((pos: EditPosition) => {
+    const matchSlice = (item: PaginatedPage['columns'][number][number]) => {
+      if (item.blockId !== pos.blockId) return false;
+      if (pos.preferPreviousSlice) {
+        return item.sliceStart < pos.offset && pos.offset <= item.sliceEnd;
+      }
+      return item.sliceStart <= pos.offset && pos.offset <= item.sliceEnd;
+    };
+    const page =
+      pages.find((pg) => pg.chapterId === pos.chapterId && pg.columns.some((col) => col.some(matchSlice))) ??
+      [...pages].reverse().find(
+        (pg) => pg.chapterId === pos.chapterId && pg.columns.some((col) => col.some((item) => item.blockId === pos.blockId && item.sliceStart <= pos.offset)),
+      );
+    if (!page) return false;
+    const index = pageViews(book.style.toc, grid.foldPanels, singlePage).viewForPage(page.pageNumber);
+    if (index !== spread) {
+      pendingPosition.current = pos;
+      onSpreadChange(index);
+      return false;
     }
-  }, [pages, onSpreadChange, book.style.toc, grid.foldPanels, singlePage]);
+    const candidates = Array.from(
+      bookContainerRef.current?.querySelectorAll<HTMLElement>(`p[data-bid="${CSS.escape(pos.blockId)}"]`) ?? [],
+    );
+    const el =
+      candidates.find((node) => {
+        const s = Number(node.dataset.sliceStart);
+        const e = Number(node.dataset.sliceEnd ?? s);
+        return pos.preferPreviousSlice ? s < pos.offset && pos.offset <= e : s <= pos.offset && pos.offset <= e;
+      }) ??
+      [...candidates].reverse().find((node) => Number(node.dataset.sliceStart) <= pos.offset);
+    if (!el) return false;
+    pendingPosition.current = null;
+    transferringFocusRef.current = true;
+    try {
+      if (document.activeElement !== el) {
+        el.focus({ preventScroll: true });
+      }
+      const localOffset = Math.max(0, pos.offset - Number(el.dataset.sliceStart));
+      placeCaretAtOffset(el, localOffset);
+    } finally {
+      transferringFocusRef.current = false;
+    }
+    return true;
+  }, [pages, spread, onSpreadChange, book.style.toc, grid.foldPanels, singlePage]);
+
+  // 实时重排、跨页导航、拆段或合并后，在新分页上按原文偏移精准恢复插入点。
+  useLayoutEffect(() => {
+    const pos = pendingPosition.current;
+    if (!pos || mode !== 'text') return;
+    focusEditPosition(pos);
+  }, [pages, spread, mode, focusEditPosition]);
+
+  const handleLiveDraft = useCallback(
+    (draft: { chapterId: string; blockId: string; raw: string } | null, caret?: EditPosition) => {
+      if (caret) pendingPosition.current = caret;
+      setLiveDraft(draft);
+    },
+    [],
+  );
+
+  const handleNavigateSlice = useCallback(
+    (pos: EditPosition) => {
+      pendingPosition.current = pos;
+      focusEditPosition(pos);
+    },
+    [focusEditPosition],
+  );
+
+  const applyFormat = useCallback((mark: string) => {
+    const offsetInPara = (p: HTMLElement, targetNode: Node, targetOffset: number) => {
+      const range = document.createRange();
+      range.selectNodeContents(p);
+      range.setEnd(targetNode, targetOffset);
+      return range.toString().length;
+    };
+    const commitRange = (chapterId: string, blockId: string, from: number, to: number) => {
+      const list = effectiveBlocksMap[chapterId] ?? [];
+      const idx = list.findIndex((b) => b.id === blockId);
+      if (idx < 0) return false;
+      const full = list[idx].raw;
+      if (!full.length) return false;
+      const { nextRaw, nextTo } = wrapWithMarkdown(full, from, to, mark);
+      const storedList = [...(blocksMap[chapterId] ?? [])];
+      const storedIdx = storedList.findIndex((b) => b.id === blockId);
+      if (storedIdx < 0) return false;
+      storedList[storedIdx] = { ...storedList[storedIdx], raw: nextRaw };
+      setWholeSelected(null);
+      setLiveDraft(null);
+      pendingPosition.current = { chapterId, blockId, offset: nextTo };
+      onUpdateChapterBlocks(chapterId, storedList);
+      return true;
+    };
+
+    // 1. 整段选中（跨页 Ctrl+A）
+    if (wholeSelected) {
+      const blk = (effectiveBlocksMap[wholeSelected.chapterId] ?? []).find((b) => b.id === wholeSelected.blockId);
+      if (blk && commitRange(wholeSelected.chapterId, wholeSelected.blockId, 0, blk.raw.length)) return;
+    }
+
+    // 2. 跨页拖选（例如从左页拖到右页）
+    const sel = window.getSelection();
+    if (sel?.rangeCount && !sel.isCollapsed && bookContainerRef.current) {
+      const anchorEl = (sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement)?.closest<HTMLElement>('p[data-bid]');
+      const focusEl = (sel.focusNode instanceof Element ? sel.focusNode : sel.focusNode?.parentElement)?.closest<HTMLElement>('p[data-bid]');
+      if (
+        anchorEl &&
+        focusEl &&
+        anchorEl !== focusEl &&
+        bookContainerRef.current.contains(anchorEl) &&
+        bookContainerRef.current.contains(focusEl) &&
+        anchorEl.dataset.bid === focusEl.dataset.bid &&
+        anchorEl.dataset.chapterId === focusEl.dataset.chapterId &&
+        anchorEl.dataset.bid &&
+        anchorEl.dataset.chapterId
+      ) {
+        const aRaw = Number(anchorEl.dataset.sliceStart ?? 0) + offsetInPara(anchorEl, sel.anchorNode!, sel.anchorOffset);
+        const fRaw = Number(focusEl.dataset.sliceStart ?? 0) + offsetInPara(focusEl, sel.focusNode!, sel.focusOffset);
+        if (aRaw !== fRaw && commitRange(anchorEl.dataset.chapterId, anchorEl.dataset.bid, Math.min(aRaw, fRaw), Math.max(aRaw, fRaw))) {
+          return;
+        }
+      }
+    }
+
+    // 3. 当前聚焦段落的选区（未选中时作用于整段）
+    if (formatRef.current) {
+      formatRef.current(mark);
+    } else {
+      onToast('请先点击要修改的正文');
+    }
+  }, [wholeSelected, effectiveBlocksMap, blocksMap, onUpdateChapterBlocks, onToast]);
 
   // 60fps 间距拖拽（pointermove 原地更新，松手提交重排）
   const startGapDrag = (e: React.PointerEvent<HTMLDivElement>, kind: 'para' | 'break') => {
@@ -338,29 +484,36 @@ export function BookSpreadCanvas({
     const startY = e.clientY;
     const origMm = layer.sizeMm;
     let curMm = origMm;
-    const mediaEl = itemEl.querySelector<HTMLElement>('[data-decor-scalable]');
+    let lastRenderedMm = origMm;
+    let rafId: number | null = null;
+
+    const flush = () => {
+      rafId = null;
+      if (curMm !== lastRenderedMm) {
+        lastRenderedMm = curMm;
+        setLiveResizeBadge({ layerId: layer.id, sizeMm: curMm });
+      }
+    };
 
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
       const deltaPx = (dx + dy) * 0.65;
       curMm = Math.max(8, Math.min(420, Math.round(origMm + deltaPx / mm)));
-      const nextPx = +(curMm * mm).toFixed(1);
-      if (mediaEl) {
-        mediaEl.style.width = `${nextPx}px`;
-        if (mediaEl.tagName.toLowerCase() === 'svg') {
-          mediaEl.style.height = `${nextPx}px`;
-        }
+      if (rafId === null) {
+        rafId = requestAnimationFrame(flush);
       }
-      setLiveResizeBadge({ layerId: layer.id, sizeMm: curMm });
     };
 
     const onUp = () => {
       handle.removeEventListener('pointermove', onMove);
       handle.removeEventListener('pointerup', onUp);
       handle.removeEventListener('pointercancel', onUp);
+      if (rafId !== null) cancelAnimationFrame(rafId);
       setLiveResizeBadge(null);
-      onUpdateDecorSize(layer.id, curMm);
+      if (curMm !== origMm) {
+        onUpdateDecorSize(layer.id, curMm);
+      }
     };
 
     handle.addEventListener('pointermove', onMove);
@@ -444,10 +597,11 @@ export function BookSpreadCanvas({
       .slice()
       .sort((a, b) => a.zIndex - b.zIndex)
       .map((layer) => {
-        const sizePx = +(layer.sizeMm * mm).toFixed(1);
+        const badgeMm = liveResizeBadge?.layerId === layer.id ? liveResizeBadge.sizeMm : null;
+        const effectiveMm = badgeMm ?? layer.sizeMm;
+        const sizePx = +(effectiveMm * mm).toFixed(1);
         const unsafe = isDecorUnsafe(layer);
         const selected = activeDecorId === layer.id;
-        const badgeMm = liveResizeBadge?.layerId === layer.id ? liveResizeBadge.sizeMm : null;
         return (
           <div
             key={`${layer.id}-p${pageNumber}`}
@@ -456,6 +610,7 @@ export function BookSpreadCanvas({
             style={{
               left: `${layer.xPct}%`,
               top: `${layer.yPct}%`,
+              width: 'max-content',
               opacity: layer.opacity,
               transform: `rotate(${layer.rotationDeg}deg)`,
             }}
@@ -466,15 +621,15 @@ export function BookSpreadCanvas({
                 src={decorUploadUrls[layer.assetId]}
                 alt={layer.name}
                 draggable={false}
-                style={{ width: `${sizePx}px`, height: 'auto', display: 'block', pointerEvents: 'none' }}
+                style={{ width: `${sizePx}px`, maxWidth: 'none', height: 'auto', display: 'block', pointerEvents: 'none' }}
               />
             ) : layer.assetId === 'builtin:route-badge' ? (
               <div
                 data-decor-scalable
                 className="px-2 py-0.5 rounded-sm border font-en-serif tracking-[0.18em] flex items-center gap-1.5 bg-[#FAF9F6]/85 whitespace-nowrap"
                 style={{
-                  width: `${Math.max(54, sizePx * 1.4).toFixed(1)}px`,
-                  fontSize: `${Math.max(8, sizePx * 0.18).toFixed(1)}px`,
+                  width: `${Math.max(15 * mm, sizePx * 1.4).toFixed(1)}px`,
+                  fontSize: `${Math.max(6.5, effectiveMm * 0.42) * 0.352778 * mm}px`,
                   color: book.style.typography.accentColor,
                   borderColor: book.style.typography.accentColor,
                 }}
@@ -586,11 +741,18 @@ export function BookSpreadCanvas({
     const quoteFontClass = getFontCssClass(r.quote.fontId, allFonts);
     const quotePx = +(r.quote.fontSizePt * 0.352778 * mm).toFixed(2);
     const fnClass = getFontCssClass(r.footnote.fontId, allFonts);
+    const seenNotes = new Set<number>();
     const notes = [...(pageObj.prefaceBlocks ?? []), ...pageObj.columns.flat()].flatMap(item => {
       if (!item.raw.includes('[^')) return [];
-      const refs = blocksMap[item.chapterId]?.find(b => b.id === item.blockId)?.footnotes;
+      const refs = effectiveBlocksMap[item.chapterId]?.find(b => b.id === item.blockId)?.footnotes;
       return Array.from(item.raw.matchAll(/\[\^(\d+)\]/g), m => Number(m[1]))
-        .filter(n => refs?.[n]).map(n => ({ mark: footnoteMark(n, book.style.headerFooter.footnoteStyle), text: refs![n] }));
+        .filter(n => {
+          if (seenNotes.has(n)) return false;
+          if (mode !== 'text' && !refs?.[n]) return false;
+          seenNotes.add(n);
+          return true;
+        })
+        .map(n => ({ id: n, mark: footnoteMark(n, book.style.headerFooter.footnoteStyle), text: refs?.[n] ?? '' }));
     });
 
     const renderItems = (items: PaginatedPage['columns'][number]) => items.map((item, idx) => {
@@ -1048,6 +1210,10 @@ export function BookSpreadCanvas({
       );
     }
 
+    const storedParagraph = blocksMap[item.chapterId]?.find(b => b.id === item.blockId);
+    const liveParagraph = effectiveBlocksMap[item.chapterId]?.find(b => b.id === item.blockId);
+    if (!storedParagraph || !liveParagraph) return null;
+    const isWholeSel = wholeSelected?.chapterId === item.chapterId && wholeSelected?.blockId === item.blockId;
     return (
       <div key={`${item.blockId}-${item.sliceStart}`} className="group relative">
         {mode === 'text' && onInsertIllustrationAfter && (
@@ -1079,18 +1245,19 @@ export function BookSpreadCanvas({
             </div>
           </div>
         )}
-        <p
-          data-bid={item.blockId}
-          data-slice-start={item.sliceStart}
-          tabIndex={mode === 'text' ? 0 : undefined}
-          onClick={mode === 'text' ? () => setEditing({
-            chapterId: item.chapterId, blockId: item.blockId, offset: item.sliceStart,
-          }) : undefined}
-          onKeyDown={e => {
-            if (mode === 'text' && e.key === 'Enter') {
-              e.preventDefault();
-              setEditing({ chapterId: item.chapterId, blockId: item.blockId, offset: item.sliceStart });
-            }
+        <ParagraphEditor
+          bookId={book.id} chapterId={item.chapterId} blocks={blocksMap[item.chapterId]}
+          block={storedParagraph} raw={liveParagraph.raw} start={item.sliceStart} end={item.sliceEnd}
+          editable={mode === 'text'} isWholeSelected={isWholeSel}
+          formatRef={formatRef} transferringFocusRef={transferringFocusRef}
+          onLiveDraft={handleLiveDraft}
+          onSelectWholeParagraph={setWholeSelected}
+          onNavigateSlice={handleNavigateSlice}
+          onFormatExternal={applyFormat}
+          html={formatInlineCollapsed(liveParagraph.raw, bodyPx, item.sliceStart, item.sliceEnd)}
+          onCommit={(next, target) => {
+            pendingPosition.current = target ?? null;
+            onUpdateChapterBlocks(item.chapterId, next);
           }}
           className={`prose-cn block-editable ${bodyFontClass}`}
           style={{
@@ -1101,14 +1268,6 @@ export function BookSpreadCanvas({
             fontWeight: r.body.fontWeight,
             textAlign: r.body.align,
             letterSpacing: r.body.trackingEm ? `${r.body.trackingEm}em` : undefined,
-          }}
-          dangerouslySetInnerHTML={{
-            __html: formatInlineCollapsed(
-              (blocksMap[item.chapterId] ?? []).find((b) => b.id === item.blockId)?.raw ?? item.raw,
-              bodyPx,
-              item.sliceStart,
-              item.sliceEnd,
-            ),
           }}
         />
       </div>
@@ -1172,7 +1331,32 @@ export function BookSpreadCanvas({
                   className={fnClass}
                   style={{ fontSize: `${footPx}px`, lineHeight: 1.45, color: r.footnote.color, fontWeight: r.footnote.fontWeight }}
                 >
-                  {notes.map((note, i) => <div key={i}>{note.mark} {note.text}</div>)}
+                  {notes.map((note, i) => (
+                    <div key={i} className="flex gap-1">
+                      {note.mark}
+                      {mode === 'text' ? (
+                        <input key={note.text} aria-label={`脚注 ${note.id}`} defaultValue={note.text}
+                          className="min-w-0 flex-1 bg-transparent outline-none focus:underline"
+                          placeholder="填写脚注" onKeyDown={e => {
+                            if (e.nativeEvent.isComposing) return;
+                            if (e.key === 'Escape') e.currentTarget.value = note.text;
+                            if (e.key === 'Escape' || e.key === 'Enter') e.currentTarget.blur();
+                          }}
+                          onBlur={e => {
+                            const value = e.currentTarget.value.trim();
+                            if (value === note.text) return;
+                            const next = blocksMap[pageObj.chapterId].map(block => {
+                              if (!block.raw.includes(`[^${note.id}]`)) return block;
+                              const footnotes = { ...block.footnotes };
+                              if (value) footnotes[note.id] = value;
+                              else delete footnotes[note.id];
+                              return { ...block, footnotes };
+                            });
+                            onUpdateChapterBlocks(pageObj.chapterId, next);
+                          }} />
+                      ) : note.text}
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -1312,14 +1496,21 @@ export function BookSpreadCanvas({
 
   return (
     <div ref={spreadViewRef} className="w-full max-w-[920px] flex flex-col items-center gap-3.5">
-      {editing && (
-        <ParagraphEditor key={editing.blockId} bookId={book.id} position={editing}
-          blocks={blocksMap[editing.chapterId]} onClose={() => setEditing(null)}
-          onCommit={(blocks, target, keepEditing) => {
-            pendingPosition.current = target;
-            setEditing(keepEditing ? target : null);
-            onUpdateChapterBlocks(editing.chapterId, blocks);
-          }} />
+      {mode === 'text' && (
+        <div role="toolbar" aria-label="正文格式" className="flex flex-wrap items-center gap-1 text-xs text-stone-700">
+          {([['加粗', '**'], ['斜体', '*'], ['高亮', '=='], ['删除线', '~~']] as const).map(([label, mark]) =>
+            <button key={mark} type="button" className="rounded px-3 py-1 hover:bg-stone-200 transition-colors"
+              onMouseDown={e => e.preventDefault()}
+              onClick={() => applyFormat(mark)}>{label}</button>)}
+          {wholeSelected && (() => {
+            const len = (effectiveBlocksMap[wholeSelected.chapterId] ?? []).find(b => b.id === wholeSelected.blockId)?.raw.length ?? 0;
+            return (
+              <span className="ml-2 rounded-full bg-sky-100 text-sky-800 px-2.5 py-0.5 text-[11px]">
+                已选中跨页整段（{len} 字）
+              </span>
+            );
+          })()}
+        </div>
       )}
       {/* 隐藏离屏分页测量盒 */}
       <div
