@@ -897,9 +897,19 @@ export default function App() {
     try {
       const { book, blocks, fontNames } = captureExport();
       const usedFontIds = Array.from(new Set(Object.values(book.style.roles).map((role) => role.fontId)));
+      const allBlocks = Object.values(blocks).flat();
+      const needsBold =
+        Object.values(book.style.roles).some((role) => role.fontWeight >= 600) ||
+        allBlocks.some((b) => b.raw.includes('**'));
+      const JP_CHAR_RE = /[\u3040-\u30FF凪咲榊雫辻笹峠畑匂枠込冴槙柊栞]/;
+      const needsJpFallback =
+        JP_CHAR_RE.test(book.meta.title) ||
+        JP_CHAR_RE.test(book.meta.author) ||
+        allBlocks.some((b) => JP_CHAR_RE.test(b.raw));
       const { loadedFamilies, failedLabels: fallbackFonts } = await ensureBuiltinFontsLoaded(
         usedFontIds,
         (m) => setCompilingMsg(m),
+        { needsBold, needsJpFallback },
       );
       const { shadowFiles, decorFileMap, blockImageMap } = await buildDecorExportAssets(book, blocks);
       const typSource = generateTypstSource(book, blocks, {
