@@ -380,9 +380,11 @@ def check_layout(browser, reduced_motion):
     page.get_by_role("button", name=re.compile("尾章校样.*p.7$")).click()
     expect(canvas.locator(".page-sheet").first).to_contain_text("第7面正文")
     button("改文字").click()
-    canvas.locator(".page-sheet").first.locator('p.block-editable').click()
-    page.get_by_label("段落原文").fill("排版复核")
-    button("应用修改").click()
+    editable = canvas.locator(".page-sheet").first.locator('p.block-editable').first
+    editable.click()
+    page.keyboard.press("ControlOrMeta+a")
+    page.keyboard.type("排版复核")
+    button("纯预览").click()
     expect(page.get_by_label("全书字数")).to_have_text("全书 34 字")
     assert not errors, errors
     page.close()

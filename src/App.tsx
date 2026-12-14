@@ -521,6 +521,8 @@ export default function App() {
     const visiblePage = spread < views.frontViews
       ? (singlePage ? spread + 1 : 1)
       : Math.min(totalPages, views.frontPages + views.bodyIndex(spread) + (singlePage ? 1 : 2));
+    const bodyPages = Math.max(0, totalPages - views.frontPages);
+    setTotalSpreads(nextViews.viewCount(bodyPages));
     setSpread(nextViews.viewForPage(Math.max(1, visiblePage)));
     setSinglePage(!singlePage);
   };
