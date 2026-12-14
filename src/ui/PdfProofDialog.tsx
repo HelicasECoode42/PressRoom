@@ -3,6 +3,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { Download } from 'lucide-react';
 import { triggerBlobDownload } from '../infra/exporters';
+import { EASE_OUT, getMotionDuration, prefersReducedMotion } from './motion';
 
 function Sheet({ pdf, number }: { pdf: PDFDocumentProxy; number: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -51,6 +52,15 @@ export function PdfProofDialog({ blob, filename, close, onPageCount, draftPages,
     const source = URL.createObjectURL(blob);
     setUrl(source);
     el.showModal();
+    const anim = el.animate(
+      prefersReducedMotion()
+        ? [{ opacity: 0 }, { opacity: 1 }]
+        : [
+            { opacity: 0, transform: 'translate3d(0, 14px, 0) scale(0.96)' },
+            { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+          ],
+      { duration: getMotionDuration(420, 'pointer'), easing: EASE_OUT },
+    );
     let cancelled = false;
     let destroy: (() => void) | undefined;
     void import('pdfjs-dist/legacy/build/pdf.mjs').then(async lib => {
@@ -67,6 +77,7 @@ export function PdfProofDialog({ blob, filename, close, onPageCount, draftPages,
     }).catch(err => { if (!cancelled) setError(String(err)); });
     return () => {
       cancelled = true;
+      anim.cancel();
       destroy?.();
       el.close();
       URL.revokeObjectURL(source);

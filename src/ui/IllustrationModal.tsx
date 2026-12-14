@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ImagePlus, X } from 'lucide-react';
 import type { ContentBlock } from '../core/schema/types';
+import { ModalShell } from './ModalShell';
 
 export interface IllustrationDraft {
   file?: File;
@@ -70,8 +71,6 @@ export function IllustrationModal({
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
-  if (!open) return null;
-
   const shownUrl = localPreview || previewUrl || '';
 
   const handleSave = async () => {
@@ -100,9 +99,12 @@ export function IllustrationModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-black/30 backdrop-blur-[1px]" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-md bg-white rounded-xl border border-stone-200 shadow-2xl flex flex-col max-h-[85vh]">
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      ariaLabel={editingBlock ? '编辑插图' : '插入插图'}
+      panelClassName="w-full max-w-md bg-white rounded-xl border border-stone-200 shadow-2xl flex flex-col max-h-[85vh]"
+    >
         <div className="px-4 py-3 border-b border-stone-200 flex items-center justify-between">
           <div>
             <h2 className="text-sm font-semibold">
@@ -277,7 +279,6 @@ export function IllustrationModal({
             {saving ? '保存中…' : editingBlock ? '保存修改' : '插入插图'}
           </button>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

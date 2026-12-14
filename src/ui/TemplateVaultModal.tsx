@@ -3,6 +3,7 @@ import { Download, Save, Star, Upload, X } from 'lucide-react';
 import { usePressStore } from '../app/usePressStore';
 import type { TemplateApplySlices } from '../core/schema/types';
 import { exportTemplateJson, importTemplateFromFile } from '../infra/exporters';
+import { ModalShell } from './ModalShell';
 
 interface Props {
   open: boolean;
@@ -27,8 +28,6 @@ export function TemplateVaultModal({ open, onClose, onNotify }: Props) {
     headerFooterAndBreak: true,
     decorLayers: true,
   });
-
-  if (!open) return null;
 
   const filtered = templates
     .filter((t) => {
@@ -58,9 +57,12 @@ export function TemplateVaultModal({ open, onClose, onNotify }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-black/30 backdrop-blur-[1px]" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-2xl bg-white rounded-xl border border-stone-200 shadow-2xl flex flex-col max-h-[85vh]">
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      ariaLabel="模板库"
+      panelClassName="w-full max-w-2xl bg-white rounded-xl border border-stone-200 shadow-2xl flex flex-col max-h-[85vh]"
+    >
         <div className="px-5 py-3.5 border-b border-stone-200 flex items-center justify-between">
           <div>
             <h2 className="text-sm font-semibold">模板库 · 自定义保存、收藏与分享</h2>
@@ -187,7 +189,6 @@ export function TemplateVaultModal({ open, onClose, onNotify }: Props) {
             </div>
           ))}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

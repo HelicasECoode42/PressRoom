@@ -73,6 +73,7 @@ import { FoldSettingsPanel } from './ui/FoldSettingsPanel';
 import { CoverPreviewModal } from './ui/CoverPreviewModal';
 import { PdfProofDialog } from './ui/PdfProofDialog';
 import { ChapterListPanel } from './ui/ChapterListPanel';
+import { ModalShell } from './ui/ModalShell';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { ImportModal } from './ui/ImportModal';
 import { IllustrationModal, type IllustrationDraft } from './ui/IllustrationModal';
@@ -2286,39 +2287,40 @@ export default function App() {
         onClose={() => setIllustrationTarget(null)}
         onSubmit={handleSubmitIllustration}
       />
-      {foldModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="fixed inset-0 bg-black/40 backdrop-blur-[1px]" onClick={() => setFoldModalOpen(false)} />
-          <div className="relative z-10 w-full max-w-2xl max-h-[90dvh] overflow-y-auto bg-white rounded-xl border border-stone-200 shadow-2xl p-5 space-y-4 text-xs">
-            <div className="flex items-center justify-between pb-2.5 border-b border-stone-200">
-              <div>
-                <h2 className="text-sm font-semibold text-stone-900">同人无料折页配置</h2>
-                <p className="text-[11px] text-stone-500 mt-0.5">支持任意展开纸张自动重算折面宽、正面封面预留与整张含 3mm 出血铺底图</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setFoldModalOpen(false)}
-                className="px-3 py-1.5 rounded-md bg-stone-900 text-white hover:bg-stone-800 font-medium"
-              >
-                完成
-              </button>
-            </div>
-            <FoldSettingsPanel
-              style={activeBook.style}
-              onUpdatePaper={(updater) =>
-                store.updateStyle((s) => {
-                  updater(s.paper);
-                })
-              }
-              onOpenDecorPanel={() => {
-                setFoldModalOpen(false);
-                store.setMode('decor');
-                setInspTab('decor');
-              }}
-            />
+      <ModalShell
+        open={foldModalOpen}
+        onClose={() => setFoldModalOpen(false)}
+        ariaLabel="同人无料折页配置"
+        backdropClassName="bg-black/40 backdrop-blur-[1px]"
+        panelClassName="w-full max-w-2xl max-h-[90dvh] overflow-y-auto bg-white rounded-xl border border-stone-200 shadow-2xl p-5 space-y-4 text-xs"
+      >
+        <div className="flex items-center justify-between pb-2.5 border-b border-stone-200">
+          <div>
+            <h2 className="text-sm font-semibold text-stone-900">同人无料折页配置</h2>
+            <p className="text-[11px] text-stone-500 mt-0.5">支持任意展开纸张自动重算折面宽、正面封面预留与整张含 3mm 出血铺底图</p>
           </div>
+          <button
+            type="button"
+            onClick={() => setFoldModalOpen(false)}
+            className="px-3 py-1.5 rounded-md bg-stone-900 text-white hover:bg-stone-800 font-medium"
+          >
+            完成
+          </button>
         </div>
-      )}
+        <FoldSettingsPanel
+          style={activeBook.style}
+          onUpdatePaper={(updater) =>
+            store.updateStyle((s) => {
+              updater(s.paper);
+            })
+          }
+          onOpenDecorPanel={() => {
+            setFoldModalOpen(false);
+            store.setMode('decor');
+            setInspTab('decor');
+          }}
+        />
+      </ModalShell>
     </div>
   );
 }

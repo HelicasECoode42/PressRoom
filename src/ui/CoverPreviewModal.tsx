@@ -5,6 +5,7 @@ import { sanitizeFilename, sanitizeSvgMarkup } from '../core/schema/sanitize';
 import type { BookProject, CoverMockupConfig } from '../core/schema/types';
 import { db } from '../infra/db';
 import { triggerBlobDownload } from '../infra/exporters';
+import { ModalShell } from './ModalShell';
 
 interface Props {
   open: boolean;
@@ -107,8 +108,6 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
       for (const u of ownedUrlsRef.current.splice(0)) URL.revokeObjectURL(u);
     };
   }, [open]);
-
-  if (!open) return null;
 
   const frontUrl = cover.frontAssetId ? urls[cover.frontAssetId] : undefined;
   const backUrl = cover.backAssetId ? urls[cover.backAssetId] : undefined;
@@ -275,9 +274,13 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
   const imgTransform = `scale(${cover.zoom}) translate(${cover.offsetX}%, ${cover.offsetY}%)`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-black/45 backdrop-blur-[1px]" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-5xl max-h-[92dvh] bg-white rounded-xl border border-stone-200 shadow-2xl flex flex-col overflow-hidden text-xs">
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      ariaLabel="封面裁切预估与成书三视图预览"
+      backdropClassName="bg-black/45 backdrop-blur-[1px]"
+      panelClassName="w-full max-w-5xl max-h-[92dvh] bg-white rounded-xl border border-stone-200 shadow-2xl flex flex-col overflow-hidden text-xs"
+    >
         <header className="px-5 py-3.5 border-b border-stone-200 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-stone-900 flex items-center gap-1.5">
@@ -768,7 +771,6 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
             )}
           </div>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }
