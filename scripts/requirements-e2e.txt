@@ -7,3 +7,5 @@
 #   npm run test:e2e
 playwright>=1.44
 pypdf>=4.2
+PyMuPDF>=1.24.3
+Pillow>=10
