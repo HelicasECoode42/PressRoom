@@ -417,6 +417,7 @@ export function sanitizeProject(raw: unknown): BookProject | null {
       subtitle: typeof meta.subtitle === 'string' ? safeText(meta.subtitle, '', 200) : undefined,
       author: safeText(meta.author, '', 200),
       hidePersonalByline: meta.hidePersonalByline === true,
+      hideChapterNumber: meta.hideChapterNumber === true,
       editionNote: typeof meta.editionNote === 'string' ? safeText(meta.editionNote, '', 200) : undefined,
     },
     chapterOrder,

@@ -208,6 +208,7 @@ export interface BookProject {
     subtitle?: string;
     author: string;
     hidePersonalByline?: boolean;
+    hideChapterNumber?: boolean;
     editionNote?: string;
   };
   chapterOrder: string[];

@@ -210,9 +210,10 @@ export function useBookPagination(
 
       openPage(chId, ch.title, ch.tags, ch.kind, true);
       const cp = curPage!;
+      const displayNum = book.meta.hideChapterNumber ? '' : (ch.number ?? '');
       nextStarts.push({
         chapterId: chId,
-        number: ch.number ?? '',
+        number: displayNum,
         title: ch.title,
         author,
         pageNumber: cp.pageNumber,
@@ -222,7 +223,7 @@ export function useBookPagination(
       stage.style.width = `${boxW}px`;
       const headerH = measureHtml(
         `<div style="padding-bottom:${5.5 * mm + (openerDetails[book.style.templateId] ?? 0)}px">
-          ${ch.number ? `<div class="${numberFontClass}" style="font-size:${chNumPx}px;font-weight:${r.chapterNum.fontWeight};letter-spacing:.24em">${escapeHtml(ch.number)}</div>` : ''}
+          ${displayNum ? `<div class="${numberFontClass}" style="font-size:${chNumPx}px;font-weight:${r.chapterNum.fontWeight};letter-spacing:.24em">${escapeHtml(displayNum)}</div>` : ''}
           <div class="${titleFontClass}" style="font-size:${chTitlePx}px;font-weight:${r.chapterTitle.fontWeight};margin-top:2px;letter-spacing:.12em">${escapeHtml(ch.title)}</div>
           ${author ? `<div class="${authorFontClass}" style="font-size:${chAuthorPx}px;font-weight:${r.chapterAuthor.fontWeight};margin-top:4px">文 / ${escapeHtml(author)}</div>` : ''}
         </div>`,
@@ -289,7 +290,7 @@ export function useBookPagination(
         blockId: `ch-hdr-${chId}`,
         type: 'chapter-header',
         raw: ch.title,
-        number: ch.number,
+        number: displayNum || undefined,
         title: ch.title,
         subtitle: ch.subtitle,
         author,

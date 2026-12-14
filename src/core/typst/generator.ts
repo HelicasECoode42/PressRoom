@@ -444,12 +444,13 @@ export function generateTypstSource(
 
     if (idx > 0) lines.push(grid.isFold ? '#colbreak(weak: true)' : '#pagebreak(weak: true)');
 
-    const chNumEsc = escapeTypstText(ch.number || '');
+    const effectiveChNum = project.meta.hideChapterNumber ? '' : (ch.number || '');
+    const chNumEsc = escapeTypstText(effectiveChNum);
     const chTitleEsc = escapeTypstText(ch.title);
     const chSubtitleEsc = ch.subtitle ? escapeTypstText(ch.subtitle) : '';
     const author = chapterAuthor(project, ch);
     const chAuthorEsc = escapeTypstText(author);
-    const chNumStr = escapeTypstString(ch.number || '');
+    const chNumStr = escapeTypstString(effectiveChNum);
     const chTitleStr = escapeTypstString(ch.title);
     const chAuthorStr = project.isAnthology ? escapeTypstString(author) : '';
 
@@ -563,7 +564,7 @@ export function generateTypstSource(
       style.templateId === 'editorial-sans'
         ? `  #align(${chTitleAlign})[#rect(width: 10mm, height: 0.7mm, fill: rgb("${style.typography.accentColor}"))]\n  #v(2mm)`
         : '',
-      ch.number
+      effectiveChNum
         ? `  #align(${chNumAlign})[#${wrapOffset(`text(font: ${chNumFontTuple}, size: ${style.roles.chapterNum.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.chapterNum.fontWeight)}", fill: rgb("${style.roles.chapterNum.color}")${formatTrackingArg(style.roles.chapterNum.trackingEm, 0.24)})[${chNumEsc}]`, style.roles.chapterNum.offsetMm)}]\n  #v(2.5pt)`
         : '',
       `  #align(${chTitleAlign})[#${wrapOffset(`text(font: ${titleFontTuple}, size: ${style.roles.chapterTitle.fontSizePt}pt, weight: "${mapTypstWeight(style.roles.chapterTitle.fontWeight)}", fill: rgb("${style.roles.chapterTitle.color}")${formatTrackingArg(style.roles.chapterTitle.trackingEm, 0.12)})[${chTitleEsc}]`, style.roles.chapterTitle.offsetMm)}]`,

@@ -1312,13 +1312,19 @@ export default function App() {
                   />
                 </label>
                 {!activeBook.isAnthology && (
-                  <label className="flex items-center gap-2 px-2 py-1.5 text-stone-700">
+                  <label className="flex items-center gap-2 px-2 py-1 text-stone-700">
                     <input type="checkbox" className="accent-stone-900"
                       checked={activeBook.meta.hidePersonalByline ?? false}
                       onChange={(e) => store.updateBookMeta({ hidePersonalByline: e.target.checked })} />
                     隐藏章首作者署名
                   </label>
                 )}
+                <label className="flex items-center gap-2 px-2 py-1 text-stone-700">
+                  <input type="checkbox" className="accent-stone-900"
+                    checked={activeBook.meta.hideChapterNumber ?? false}
+                    onChange={(e) => store.updateBookMeta({ hideChapterNumber: e.target.checked })} />
+                  隐藏全书章编号（不显示「第一章」）
+                </label>
                 <ChapterListPanel
                   book={activeBook}
                   activeChapter={activeChapter}
@@ -1774,6 +1780,35 @@ export default function App() {
 
             {inspTab === 'chrome' && (
               <div className="space-y-3.5">
+                {!grid.isFold && (
+                  <div className="p-2.5 rounded-lg bg-stone-50 border border-stone-200 space-y-2">
+                    <div className="font-medium">目录页</div>
+                    <label className="flex items-center justify-between cursor-pointer text-stone-700">
+                      <span>显示书前目录页（短篇可关闭）</span>
+                      <input
+                        type="checkbox"
+                        checked={activeBook.style.toc.enabled}
+                        onChange={(e) => {
+                          const enabled = e.target.checked;
+                          store.updateStyle((s) => { s.toc.enabled = enabled; });
+                          if (!enabled) setSpread(0);
+                        }}
+                        className="accent-stone-900"
+                      />
+                    </label>
+                    {activeBook.style.toc.enabled && (
+                      <label className="flex items-center justify-between cursor-pointer text-stone-600">
+                        <span>目录背面留白页</span>
+                        <input
+                          type="checkbox"
+                          checked={activeBook.style.toc.versoBlank}
+                          onChange={(e) => store.updateStyle((s) => { s.toc.versoBlank = e.target.checked; })}
+                          className="accent-stone-900"
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
                 <div className="p-2.5 rounded-lg bg-stone-50 border border-stone-200 space-y-2.5">
                   <div className="font-medium">全书场景转场标识与留白</div>
                   {activeBook.chapterOrder.flatMap((id) => {

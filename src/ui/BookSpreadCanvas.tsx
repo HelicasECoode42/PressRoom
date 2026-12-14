@@ -1430,9 +1430,11 @@ export function BookSpreadCanvas({
                   {chapterStarts.map((c, idx) => (
                     <div key={c.chapterId} className="flex justify-between gap-2">
                       <span>
-                        <span className="font-en-serif mr-2.5 inline-block w-4" style={{ color: book.style.typography.accentColor }}>
-                          {c.number || idx + 1}
-                        </span>
+                        {!book.meta.hideChapterNumber && (
+                          <span className="font-en-serif mr-2.5 inline-block w-4" style={{ color: book.style.typography.accentColor }}>
+                            {c.number || idx + 1}
+                          </span>
+                        )}
                         {c.title}
                         {book.isAnthology && c.author && <span className="text-[#888] ml-2 text-[0.82em]">· {c.author}</span>}
                       </span>
@@ -1463,7 +1465,7 @@ export function BookSpreadCanvas({
                   {chapterStarts.map((c, idx) => (
                     <div key={c.chapterId} className="flex items-baseline gap-2">
                       <span>
-                        {CN_NUMS[idx + 1] ?? idx + 1}　{c.title}
+                        {!book.meta.hideChapterNumber ? `${CN_NUMS[idx + 1] ?? idx + 1}　` : ''}{c.title}
                         {book.isAnthology && c.author && <span className="text-[#888] ml-1.5 text-[0.82em]">({c.author})</span>}
                       </span>
                       <span className="flex-1 border-b border-dotted border-[#ccc]" />
