@@ -148,6 +148,59 @@ async function parseEpubFile(file: File, baseTitle: string): Promise<ImportedCha
   return out;
 }
 
+function decodeHtmlEntities(s: string): string {
+  return s
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&amp;/gi, '&');
+}
+
+/** 将 mammoth.convertToHtml 输出的语义 HTML 转为干净 Markdown，保留标题、加粗、斜体、删除线与引用块 */
+export function docxHtmlToMarkdown(html: string): string {
+  const inline = (frag: string) =>
+    decodeHtmlEntities(
+      frag
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_, __, inner: string) => {
+          const t = inner.trim();
+          return t ? `**${t}**` : '';
+        })
+        .replace(/<(em|i)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_, __, inner: string) => {
+          const t = inner.trim();
+          return t ? `*${t}*` : '';
+        })
+        .replace(/<(del|s)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_, __, inner: string) => {
+          const t = inner.trim();
+          return t ? `~~${t}~~` : '';
+        })
+        .replace(/<[^>]+>/g, ''),
+    ).trim();
+
+  const md = html
+    .replace(/<h1\b[^>]*>([\s\S]*?)<\/h1>/gi, (_, inner: string) => `\n\n# ${inline(inner)}\n\n`)
+    .replace(/<h[23]\b[^>]*>([\s\S]*?)<\/h[23]>/gi, (_, inner: string) => `\n\n## ${inline(inner)}\n\n`)
+    .replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi, (_, inner: string) => {
+      const text = inline(inner.replace(/<\/p>\s*<p\b[^>]*>/gi, '\n'));
+      return text ? `\n\n${text.split('\n').map((l) => `> ${l}`).join('\n')}\n\n` : '';
+    })
+    .replace(/<hr\b[^>]*\/?>/gi, '\n\n---\n\n')
+    .replace(/<(p|li|div)\b[^>]*>([\s\S]*?)<\/\1>/gi, (_, __, inner: string) => {
+      const text = inline(inner);
+      return text ? `\n\n${text}\n\n` : '\n\n';
+    })
+    .replace(/<[^>]+>/g, '');
+
+  return decodeHtmlEntities(md)
+    .replace(/\r\n?/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 /** 支持批量导入 .md / .txt / .docx 文稿并自动解析为语义块树 */
 export async function parseManuscriptFiles(
   files: FileList | File[],
@@ -168,8 +221,14 @@ export async function parseManuscriptFiles(
       let rawText: string;
       try {
         const { default: mammoth } = await import('mammoth');
-        const extracted = await mammoth.extractRawText({ arrayBuffer });
-        rawText = extracted.value;
+        const converted = await mammoth.convertToHtml({ arrayBuffer });
+        const md = docxHtmlToMarkdown(converted.value);
+        if (md) {
+          rawText = md;
+        } else {
+          const extracted = await mammoth.extractRawText({ arrayBuffer });
+          rawText = extracted.value;
+        }
       } catch {
         throw new Error(`「${file.name}」无法解析，可能不是有效的 .docx（旧版 .doc 需要另存为 .docx）`);
       }
