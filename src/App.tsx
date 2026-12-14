@@ -1918,6 +1918,21 @@ export default function App() {
                     <input type="range" min={0} max={18} value={activeBook.style.typography.paragraphGapPt} onChange={(e) => store.updateStyle((s) => { s.typography.paragraphGapPt = Number(e.target.value); })} className="w-full studio-range" />
                   </div>
                   <div>
+                    {activeBook.style.templateId === 'ao3-classic' && (
+                      <div className="mb-3 space-y-2">
+                        <label className="flex items-center gap-2">
+                          <input type="checkbox" disabled={grid.isFold}
+                            checked={!grid.isFold && !!activeBook.style.typography.separateMetadataPage}
+                            onChange={e => store.updateStyle(s => { s.typography.separateMetadataPage = e.target.checked; })} />
+                          AO3 元数据独立扉页
+                        </label>
+                        <button className="rounded border px-2 py-1" onClick={() => store.updateStyle(s => {
+                          const novel = s.typography.firstLineIndentEm === 0;
+                          s.typography.firstLineIndentEm = novel ? 2 : 0;
+                          s.typography.paragraphGapPt = novel ? 0 : 9;
+                        })}>{activeBook.style.typography.firstLineIndentEm === 0 ? '切换为小说缩进' : '恢复 AO3 段距'}</button>
+                      </div>
+                    )}
                     <div className="flex justify-between mb-1"><span className="text-stone-500">段首缩进</span><span className="font-mono">{activeBook.style.typography.firstLineIndentEm} 字符</span></div>
                     <input type="range" min={0} max={3} step={0.5} value={activeBook.style.typography.firstLineIndentEm} onChange={(e) => store.updateStyle((s) => { s.typography.firstLineIndentEm = Number(e.target.value); })} className="w-full studio-range" />
                   </div>

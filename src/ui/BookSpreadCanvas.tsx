@@ -1118,7 +1118,7 @@ export function BookSpreadCanvas({
     return (
       <>
         <div className="page-inner relative z-10 h-full">
-          {book.style.headerFooter.showHeader && !pageObj.isChapterStart && !pageObj.isIllustrationPage && headerText.trim().length > 0 && (
+          {book.style.headerFooter.showHeader && !pageObj.isChapterStart && !pageObj.isIllustrationPage && !pageObj.isMetadataPage && headerText.trim().length > 0 && (
             <div
               className={`absolute ${headerFontClass} pb-1 truncate`}
               style={{
@@ -1178,7 +1178,7 @@ export function BookSpreadCanvas({
             )}
           </div>
 
-          {book.style.headerFooter.showPageNum && !pageObj.isIllustrationPage && (
+          {book.style.headerFooter.showPageNum && !pageObj.isIllustrationPage && !pageObj.isMetadataPage && (
             <div
               className={`absolute ${pageNumFontClass}`}
               style={{

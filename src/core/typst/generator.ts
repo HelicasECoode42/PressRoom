@@ -536,6 +536,19 @@ export function generateTypstSource(
     const isAo3Preface = (b: ContentBlock) =>
       b.type === 'letter' && (b.title === 'AO3-META' || b.title === 'Summary' || b.title === 'Notes');
     let bodyStartIdx = 0;
+    if (!grid.isFold && style.templateId === 'ao3-classic' && style.typography.separateMetadataPage &&
+        blocks[0]?.type === 'letter' && blocks[0].title === 'AO3-META') {
+      lines.push(
+        '#page(columns: 1, header: none, footer: none)[',
+        '  #set par(first-line-indent: 0em)',
+        `  #align(center)[#text(font: ${titleFontTuple}, size: ${style.roles.chapterTitle.fontSizePt}pt, fill: rgb("${style.roles.chapterTitle.color}"))[${escapeTypstText(meta.title)}]]`,
+        meta.author ? `  #align(center)[#text(font: ${authorFontTuple}, size: ${style.roles.chapterAuthor.fontSizePt}pt)[文 / ${escapeTypstText(meta.author)}]]` : '',
+        '  #v(5.5mm)',
+        ...renderLetterBlock(blocks[0]),
+        ']',
+      );
+      bodyStartIdx++;
+    }
     const prefaceTypstLines: string[] = [];
     if (!grid.isFold && typstColumns > 1) {
       while (bodyStartIdx < blocks.length && isAo3Preface(blocks[bodyStartIdx])) {

@@ -115,6 +115,8 @@ def run(browser):
         click('下载此校样 PDF')
     printed = PdfReader(download.value.path())
     expect(proof.get_by_label('校样总页数')).to_have_text(f'共 {len(printed.pages)} 页')
+    front = ''.join(printed.pages[0].extract_text().split())
+    assert '潮汐表' in front and 'Rating' in front and '清晨的海面' not in front, front
     text = ''
     for index, sheet in enumerate(printed.pages, 1):
         proof.get_by_label('校样页码').fill(str(index))

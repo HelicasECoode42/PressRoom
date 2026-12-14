@@ -283,6 +283,7 @@ export function sanitizeStyle(raw: unknown, fallback: BookStyle = createStandard
   merged.margins.outsideMm = clampNumber(merged.margins.outsideMm, 18, 0, 120);
   merged.margins.mirrorOddEven = merged.margins.mirrorOddEven !== false;
 
+  merged.typography.separateMetadataPage = merged.typography.separateMetadataPage === true;
   merged.typography.leadingRatio = clampNumber(merged.typography.leadingRatio, 1.7, 1.05, 2.6);
   merged.typography.paragraphGapPt = clampNumber(merged.typography.paragraphGapPt, 0, 0, 36);
   merged.typography.firstLineIndentEm = clampNumber(merged.typography.firstLineIndentEm, 2, 0, 4);

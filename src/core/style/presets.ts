@@ -263,6 +263,7 @@ export function createAo3ClassicStyle(): BookStyle {
       sceneBreakGapPt: 16,
       sceneBreakSymbol: '—',
       accentColor: '#990000',
+      separateMetadataPage: true,
     },
     headerFooter: {
       ...base.headerFooter,

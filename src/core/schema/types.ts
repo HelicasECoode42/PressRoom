@@ -142,6 +142,7 @@ export interface BookStyle {
     leadingRatio: number;
     paragraphGapPt: number;
     firstLineIndentEm: number;
+    separateMetadataPage?: boolean;
     sceneBreakGapPt: number;
     sceneBreakSymbol: string;
     accentColor: string;

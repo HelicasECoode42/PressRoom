@@ -45,6 +45,7 @@ export interface PaginatedPage {
   isChapterStart: boolean;
   isBlankPad?: boolean;
   isIllustrationPage?: boolean;
+  isMetadataPage?: boolean;
   masterClass: PageMasterClass;
   heading?: PaginatedItem;
   /** 章首全宽前言块（如 AO3 标签档案盒 / Summary / Notes），双栏模式下跨两栏排布在正文上方 */
@@ -187,7 +188,24 @@ export function useBookPagination(
     for (const chId of book.chapterOrder) {
       const ch = book.chapters[chId];
       if (!ch) continue;
-      const chBlocks = blocksMap[chId] ?? [];
+      let chBlocks = blocksMap[chId] ?? [];
+      const meta = chBlocks[0];
+      if (!grid.isFold && book.style.templateId === 'ao3-classic' && book.style.typography.separateMetadataPage &&
+          meta?.type === 'letter' && meta.title === 'AO3-META') {
+        openPage(chId, ch.title, ch.tags, ch.kind, false);
+        const front = curPage!;
+        front.isMetadataPage = true;
+        front.masterClass = 'front-toc';
+        front.heading = {
+          chapterId: chId, blockId: 'meta-' + chId, type: 'chapter-header', title: book.meta.title,
+          author: book.meta.author, raw: book.meta.title, sliceStart: 0, sliceEnd: book.meta.title.length,
+        };
+        front.prefaceBlocks = [{
+          chapterId: chId, blockId: meta.id, type: 'letter', title: meta.title,
+          raw: meta.raw, sliceStart: 0, sliceEnd: meta.raw.length,
+        }];
+        chBlocks = chBlocks.slice(1);
+      }
       const author = chapterAuthor(book, ch);
 
       openPage(chId, ch.title, ch.tags, ch.kind, true);
@@ -550,6 +568,7 @@ export function useBookPagination(
     blocksMap,
     book.id,
     book.isAnthology,
+    book.meta.title,
     book.meta.author,
     book.meta.hidePersonalByline,
     book.chapterOrder,
