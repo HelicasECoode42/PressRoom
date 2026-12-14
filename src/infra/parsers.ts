@@ -14,7 +14,43 @@ export interface ImportedChapterPayload {
 
 /** 单稿上限 60MB：再大基本是选错文件，或需要先在编辑器里处理 */
 export const MAX_MANUSCRIPT_BYTES = 60 * 1024 * 1024;
+/** EPUB 解压后文本累计上限 80MB，防止恶意压缩包（ZIP 炸弹）耗尽标签页内存 */
+export const MAX_EPUB_UNCOMPRESSED_BYTES = 80 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = /\.(md|markdown|txt|docx|html|htm|epub)$/i;
+
+async function readZipEntryText(
+  entry: { internalStream(type: 'uint8array'): { on(ev: string, cb: (arg?: unknown) => void): void; pause(): void; resume(): void } },
+  budget: { remaining: number },
+): Promise<string> {
+  const bytes = await new Promise<Uint8Array>((resolve, reject) => {
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const stream = entry.internalStream('uint8array');
+    stream.on('data', (chunk) => {
+      const part = chunk as Uint8Array;
+      total += part.byteLength;
+      budget.remaining -= part.byteLength;
+      if (budget.remaining < 0) {
+        stream.pause();
+        reject(new Error('EPUB 解压后的数据超过允许大小（80MB），已中止导入'));
+        return;
+      }
+      chunks.push(part);
+    });
+    stream.on('error', (err) => reject(err));
+    stream.on('end', () => {
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (const c of chunks) {
+        merged.set(c, offset);
+        offset += c.byteLength;
+      }
+      resolve(merged);
+    });
+    stream.resume();
+  });
+  return new TextDecoder('utf-8').decode(bytes);
+}
 
 export interface ParseOptions {
   /** 把单个换行当作折行（Word / 记事本导出的 TXT 常见） */
@@ -62,15 +98,20 @@ function xml(source: string) {
 async function parseEpubFile(file: File, baseTitle: string): Promise<ImportedChapterPayload[]> {
   const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(await file.arrayBuffer());
-  const container = await zip.file('META-INF/container.xml')?.async('string');
+  const budget = { remaining: MAX_EPUB_UNCOMPRESSED_BYTES };
+  type StreamableEntry = Parameters<typeof readZipEntryText>[0];
+  const readText = async (entry: unknown) => readZipEntryText(entry as StreamableEntry, budget);
+  const containerEntry = zip.file('META-INF/container.xml');
+  const container = containerEntry ? await readText(containerEntry) : undefined;
   const opfPath = (container && xml(container)('rootfile')[0]?.getAttribute('full-path'))
     || Object.keys(zip.files).find(name => /\.opf$/i.test(name));
   const paths: string[] = [];
   let title: string | undefined;
   let author: string | undefined;
   if (opfPath) {
-    const source = await zip.file(opfPath)?.async('string');
-    if (!source) throw new Error('EPUB 缺少书目文件 ' + opfPath);
+    const opfEntry = zip.file(opfPath);
+    if (!opfEntry) throw new Error('EPUB 缺少书目文件 ' + opfPath);
+    const source = await readText(opfEntry);
     const elements = xml(source);
     title = elements('title')[0]?.textContent?.trim();
     author = elements('creator').map(el => el.textContent?.trim()).filter(Boolean).join(', ');
@@ -95,7 +136,7 @@ async function parseEpubFile(file: File, baseTitle: string): Promise<ImportedCha
   for (const path of paths) {
     const entry = zip.file(path);
     if (!entry) throw new Error('「' + file.name + '」缺少章节文件 ' + path);
-    const html = await entry.async('string');
+    const html = await readText(entry);
     parts.push(html.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i)?.[1] ?? html);
   }
   // Calibre 可将作品前言、章首、续页和后记分散到不同的 XHTML。
