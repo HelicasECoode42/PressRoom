@@ -13,6 +13,7 @@ interface Props {
   spec: PrintSpecSummary;
   onChangePaperType: (paperType: BookStyle['paper']['paperType']) => void;
   onChangePaperWeight: (weight: BookStyle['paper']['paperWeightGsm']) => void;
+  onChangeSheetThickness?: (value: number | undefined) => void;
   onChangeTrailingBlanks?: (count: number) => void;
   onOpenCoverPreview?: () => void;
 }
@@ -25,6 +26,7 @@ export function PrintSpecCard({
   spec,
   onChangePaperType,
   onChangePaperWeight,
+  onChangeSheetThickness,
   onChangeTrailingBlanks,
   onOpenCoverPreview,
 }: Props) {
@@ -99,6 +101,19 @@ export function PrintSpecCard({
       >
         <div className="overflow-hidden">
         <div className="px-2.5 pb-2.5 pt-1 border-t border-stone-200/80 space-y-2">
+          {!spec.isFold && onChangeSheetThickness && (
+            <label className="flex items-center justify-between gap-2 text-[11px] text-stone-600">
+              单张纸厚度 mm（选填）
+              <input type="number" min={0.01} max={1} step={0.001}
+                key={paper.sheetThicknessMm ?? 'auto'} defaultValue={paper.sheetThicknessMm ?? ''} placeholder="自动"
+                onBlur={(e) => {
+                  const v = Number(e.target.value);
+                  if (!e.target.value) onChangeSheetThickness(undefined);
+                  else if (Number.isFinite(v) && v >= 0.01 && v <= 1) onChangeSheetThickness(v);
+                  else e.target.value = String(paper.sheetThicknessMm ?? '');
+                }} className="w-20 rounded border border-stone-200 bg-white px-2 py-1" />
+            </label>
+          )}
           {!spec.isFold && (
             <div className="grid grid-cols-2 gap-1.5">
               <select

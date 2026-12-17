@@ -128,6 +128,8 @@ export interface BookStyle {
     binding: BindingType;
     bleedMm: 0 | 3 | 5;
     paperWeightGsm: 70 | 80 | 100;
+    /** Optional measured thickness of one leaf, in mm. */
+    sheetThicknessMm?: number;
     paperType: 'dowling' | 'bulky-novel' | 'coated';
     /** 末尾手动/自动补充的空白尾页数（用于骑马钉凑 4 的倍数或胶装凑偶数页） */
     trailingBlankPages?: number;
@@ -204,12 +206,31 @@ export interface ColophonConfig {
   notice: string;
 }
 
+export interface CoverAdaptationSettings {
+  method: 'stretch' | 'color' | 'mirror' | 'gradient';
+  direction: 'both' | 'left' | 'right';
+  sampleWidthMm: number;
+  color: string;
+  endColor: string;
+  cropAnchor: number;
+  confirmedKey?: string;
+}
+
 export interface CoverMockupConfig {
   mode: 'split' | 'full-spread';
   frontAssetId?: string;
   backAssetId?: string;
   spineBgAssetId?: string;
   fullSpreadAssetId?: string;
+  /** Bleed included in the artist's source image, in mm. */
+  sourceBleedMm?: number;
+  /** Confirmed source spine. Kept stable when the manuscript page count changes. */
+  sourceSpineMm?: number;
+  sourceTrimWidthMm?: number;
+  sourceTrimHeightMm?: number;
+  sourceSpineMethod?: 'image' | 'manual';
+  printerSpineMm?: number;
+  adaptation?: CoverAdaptationSettings;
   bgColor: string;
   spineColor: string;
   showSpineText?: boolean;
