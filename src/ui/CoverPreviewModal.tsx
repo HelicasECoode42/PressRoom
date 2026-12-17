@@ -9,6 +9,8 @@ import { ModalShell } from './ModalShell';
 import { CoverRegion } from './CoverRegion';
 import { coverGeometry, inferSpineMm } from '../core/cover/coverGeometry';
 import { drawCoverPanel, inspectWhiteEdges } from '../infra/coverRenderer';
+import { coverPixelCrops, exportCoverCrops, exportBookMockup } from '../infra/coverExports';
+import type { CoverPanel } from '../core/cover/coverGeometry';
 
 interface Props {
   open: boolean;
@@ -201,6 +203,34 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
     }
   };
 
+  const handleExportParts = async (panel?: CoverPanel) => {
+    if (!spreadImage) return;
+    setExporting(true);
+    try {
+      const crops = coverPixelCrops(geometry, spreadImage.naturalWidth, spreadImage.naturalHeight,
+        cover.zoom, cover.offsetX, cover.offsetY);
+      await exportCoverCrops(book.meta.title, spreadImage, crops, panel);
+      onNotify(panel ? '已导出原图裁切 PNG' : '已导出封面裁切 ZIP');
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : '裁切导出失败');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleExportMockup = async () => {
+    if (!spreadImage) return;
+    setExporting(true);
+    try {
+      await exportBookMockup(book.meta.title, { ...drawing, image: spreadImage });
+      onNotify('已导出立体样机 PNG');
+    } catch {
+      onNotify('立体样机导出失败');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   /** 导出高清三视图预览图 PNG（正面 + 书脊侧面 + 背面 + 规格标注） */
   const handleExportTriViewPng = async () => {
     setExporting(true);
@@ -342,6 +372,12 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
               <Download className="w-3.5 h-3.5" />
               {exporting ? '生成中…' : '导出三视图 PNG'}
             </button>
+            {cover.mode === 'full-spread' && spreadImage && (
+              <button type="button" disabled={exporting} onClick={() => void handleExportMockup()}
+                className="px-3 py-1.5 rounded-md border border-stone-300 bg-white hover:bg-stone-100 disabled:opacity-50">
+                导出立体样机
+              </button>
+            )}
             <button type="button" onClick={onClose} className="p-1.5 rounded hover:bg-stone-100 text-stone-500">
               <X className="w-4 h-4" />
             </button>
@@ -475,6 +511,22 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                   <p className="text-amber-700">图片比例与当前画稿尺寸不一致，请核对折痕线及白边。</p>
                 )}
                 <p className="text-[10px] text-stone-500">反推假设封底与封面等宽、四边出血一致，且没有勒口或裁切标记。画稿尺寸在导入后保持不变。</p>
+              </div>
+            )}
+
+            {cover.mode === 'full-spread' && spreadImage && (
+              <div className="rounded-lg border border-stone-200 bg-white p-2.5 space-y-2">
+                <div className="font-medium text-stone-800">导出原图裁切</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {([['back', '封底 PNG'], ['spine', '书脊 PNG'], ['front', '封面 PNG']] as const).map(([panel, label]) => (
+                    <button key={panel} type="button" disabled={exporting || (panel === 'spine' && spineMm === 0)}
+                      onClick={() => void handleExportParts(panel)}
+                      className="rounded border border-stone-200 px-2 py-1.5 disabled:opacity-40">{label}</button>
+                  ))}
+                  <button type="button" disabled={exporting} onClick={() => void handleExportParts()}
+                    className="rounded border border-stone-200 px-2 py-1.5 disabled:opacity-40">打包 ZIP</button>
+                </div>
+                <p className="text-[10px] text-stone-500">保留原图像素，去除外侧出血，不含软件叠加的文字。</p>
               </div>
             )}
 
