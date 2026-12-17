@@ -22,3 +22,10 @@ describe('original pixel crops', () => {
       { x: 0, y: 0, width: 10, height: 10 }, 100, 100)).toThrow();
   });
 });
+
+it('validates only the requested panel on single export', () => {
+  const g = coverGeometry(148, 210, 5, 3);
+  // Shift right so the back is outside the image while the front remains inside.
+  expect(() => coverPixelCrops(g, 6120, 4320, 1, 5, 0)).toThrow();
+  expect(coverPixelCrops(g, 6120, 4320, 1, 5, 0, 'front').front).toBeDefined();
+});

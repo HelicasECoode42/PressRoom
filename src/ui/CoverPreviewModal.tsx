@@ -149,8 +149,8 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
       ? inferSpineMm(trimW, trimH, value, spreadImage.naturalWidth, spreadImage.naturalHeight) : undefined;
     onUpdateCover({
       sourceBleedMm: value,
-      ...(cover.sourceSpineMethod !== 'manual' && inferred !== undefined
-        ? { sourceSpineMm: inferred, sourceSpineMethod: 'image' } : {}),
+      ...(cover.sourceSpineMethod !== 'manual'
+        ? { sourceSpineMm: inferred, sourceSpineMethod: inferred === undefined ? undefined : 'image' } : {}),
     });
   };
 
@@ -208,7 +208,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
     setExporting(true);
     try {
       const crops = coverPixelCrops(geometry, spreadImage.naturalWidth, spreadImage.naturalHeight,
-        cover.zoom, cover.offsetX, cover.offsetY);
+        cover.zoom, cover.offsetX, cover.offsetY, panel);
       await exportCoverCrops(book.meta.title, spreadImage, crops, panel);
       onNotify(panel ? '已导出原图裁切 PNG' : '已导出封面裁切 ZIP');
     } catch (error) {
@@ -258,7 +258,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
       ctx.fillStyle = '#57534e';
       ctx.font = '14px monospace';
       ctx.fillText(
-        `${trimW}×${trimH}mm · ${spec.bindingLabel} · ${spec.totalPages}P · 预估书脊 ${spec.estimatedSpineMm > 0 ? `${spec.estimatedSpineMm}mm` : '骑马钉无书脊'} · 展开含3mm出血 ${spreadBleedW}×${spreadBleedH}mm`,
+        `${trimW}×${trimH}mm · ${spec.bindingLabel} · ${spec.totalPages}P · 画稿书脊 ${spineMm}mm · 展开含${bleed}mm出血 ${spreadBleedW}×${spreadBleedH}mm`,
         pad,
         pad + 50,
       );
@@ -672,7 +672,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                   {/* 侧面（书脊） */}
                   <div className="flex flex-col items-center gap-2">
                     <div
-                      className="relative overflow-hidden shadow-lg border border-black/15 rounded-[1px] flex items-center justify-center"
+                      className="relative overflow-hidden shadow-lg rounded-[1px] flex items-center justify-center"
                       style={{
                         width: (spineMm / trimW) * 175,
                         height: Math.round((trimH / trimW) * 175),
@@ -698,7 +698,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                       )}
                     </div>
                     <span className="text-[11px] text-stone-600 font-mono">
-                      书脊 · {spec.estimatedSpineMm > 0 ? `约 ${spec.estimatedSpineMm}mm` : '无脊'}
+                      书脊 · {spineMm > 0 ? `画稿 ${spineMm}mm` : '无脊'}
                     </span>
                   </div>
 

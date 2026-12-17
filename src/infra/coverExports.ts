@@ -19,11 +19,11 @@ export function pixelCrop(region: Rect, placement: Rect, imageWidth: number, ima
 }
 
 export function coverPixelCrops(geometry: CoverGeometry, imageWidth: number, imageHeight: number,
-  zoom: number, offsetX: number, offsetY: number): Partial<Record<CoverPanel, PixelCrop>> {
+  zoom: number, offsetX: number, offsetY: number, onlyPanel?: CoverPanel): Partial<Record<CoverPanel, PixelCrop>> {
   const placement = spreadPlacement(geometry, imageWidth, imageHeight, zoom, offsetX, offsetY);
   const crops: Partial<Record<CoverPanel, PixelCrop>> = {};
   for (const panel of ['back', 'spine', 'front'] as const) {
-    if (geometry.panels[panel].width > 0) crops[panel] = pixelCrop(geometry.panels[panel], placement, imageWidth, imageHeight);
+    if ((!onlyPanel || panel === onlyPanel) && geometry.panels[panel].width > 0) crops[panel] = pixelCrop(geometry.panels[panel], placement, imageWidth, imageHeight);
   }
   return crops;
 }
