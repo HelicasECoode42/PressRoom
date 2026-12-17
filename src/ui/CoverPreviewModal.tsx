@@ -6,6 +6,9 @@ import type { BookProject, CoverMockupConfig } from '../core/schema/types';
 import { db } from '../infra/db';
 import { triggerBlobDownload } from '../infra/exporters';
 import { ModalShell } from './ModalShell';
+import { CoverRegion } from './CoverRegion';
+import { coverGeometry } from '../core/cover/coverGeometry';
+import { drawCoverPanel } from '../infra/coverRenderer';
 
 interface Props {
   open: boolean;
@@ -73,6 +76,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
   const [tab, setTab] = useState<'triview' | 'crop'>('triview');
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [exporting, setExporting] = useState(false);
+  const [spreadImage, setSpreadImage] = useState<HTMLImageElement>();
   const ownedUrlsRef = useRef<string[]>([]);
 
   const cover: CoverMockupConfig = { ...DEFAULT_COVER, ...book.cover };
@@ -83,10 +87,18 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
   const trimW = spec.trimWidthMm;
   const trimH = spec.trimHeightMm;
   const bleed = 3; // 封面印厂固定 3mm 出血
-  const spineMm = Math.max(spec.estimatedSpineMm, spec.bindingLabel === '骑马钉' ? 1.5 : 4);
-  const spreadTrimW = +(trimW * 2 + spineMm).toFixed(1);
-  const spreadBleedW = +(spreadTrimW + bleed * 2).toFixed(1);
-  const spreadBleedH = +(trimH + bleed * 2).toFixed(1);
+  const spineMm = spec.estimatedSpineMm;
+  const spreadTrimW = trimW * 2 + spineMm;
+  const spreadBleedW = spreadTrimW + bleed * 2;
+  const spreadBleedH = trimH + bleed * 2;
+  const geometry = coverGeometry(trimW, trimH, spineMm, bleed);
+  const drawing = {
+    geometry, zoom: cover.zoom, offsetX: cover.offsetX, offsetY: cover.offsetY,
+    background: cover.bgColor, spineBackground: cover.spineColor,
+    spineText: showSpineText ? spineTextValue.trim() : undefined,
+    spineTextColor, spineTextSize,
+  };
+  const wholeSpread = { x: 0, y: 0, width: geometry.width, height: geometry.height };
 
   useEffect(() => {
     if (!open) return;
@@ -113,6 +125,14 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
   const backUrl = cover.backAssetId ? urls[cover.backAssetId] : undefined;
   const spineUrl = cover.spineBgAssetId ? urls[cover.spineBgAssetId] : undefined;
   const fullUrl = cover.fullSpreadAssetId ? urls[cover.fullSpreadAssetId] : undefined;
+  useEffect(() => {
+    let active = true;
+    setSpreadImage(undefined);
+    if (fullUrl) void loadImg(fullUrl).then((image) => {
+      if (active) setSpreadImage(image);
+    }).catch(() => { if (active) onNotify('无法读取展开封面图'); });
+    return () => { active = false; };
+  }, [fullUrl]);
 
   const handleUpload = async (
     slot: 'frontAssetId' | 'backAssetId' | 'spineBgAssetId' | 'fullSpreadAssetId',
@@ -164,7 +184,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
       const headerH = 64;
       const footerH = 44;
       const wFront = Math.round(trimW * pxPerMm);
-      const wSpine = Math.max(24, Math.round(spineMm * pxPerMm));
+      const wSpine = Math.round(spineMm * pxPerMm);
       const hBook = Math.round(trimH * pxPerMm);
       const canvas = document.createElement('canvas');
       canvas.width = pad * 2 + wFront * 2 + wSpine + gap * 2;
@@ -213,21 +233,15 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
       drawPanelBox(xFront, wFront, cover.bgColor, `正面 · 封面 (${trimW}mm)`);
 
       if (cover.mode === 'full-spread' && fullUrl) {
-        const img = await loadImg(fullUrl);
-        const totalTrimPx = wFront * 2 + wSpine;
-        // 分别从全展开图裁出：右=封面，中=书脊，左=封底
-        const drawSlice = (targetX: number, targetW: number, sliceOffsetRatio: number) => {
+        const img = spreadImage ?? await loadImg(fullUrl);
+        for (const [panel, x, w] of [
+          ['back', xBack, wFront], ['spine', xSpine, wSpine], ['front', xFront, wFront],
+        ] as const) {
           ctx.save();
-          ctx.beginPath();
-          ctx.rect(targetX, y0, targetW, hBook);
-          ctx.clip();
-          const fullX = targetX - sliceOffsetRatio * totalTrimPx;
-          drawCoverFit(ctx, img, fullX, y0, totalTrimPx, hBook, cover.zoom, cover.offsetX, cover.offsetY);
+          ctx.translate(x, y0);
+          drawCoverPanel(ctx, { ...drawing, image: img }, panel, w, hBook);
           ctx.restore();
-        };
-        drawSlice(xBack, wFront, 0);
-        drawSlice(xSpine, wSpine, wFront / totalTrimPx);
-        drawSlice(xFront, wFront, (wFront + wSpine) / totalTrimPx);
+        }
       } else {
         if (frontUrl) drawCoverFit(ctx, await loadImg(frontUrl), xFront, y0, wFront, hBook, cover.zoom, cover.offsetX, cover.offsetY);
         if (spineUrl) drawCoverFit(ctx, await loadImg(spineUrl), xSpine, y0, wSpine, hBook, 1, 0, 0);
@@ -235,7 +249,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
       }
 
       // 在导出 PNG 的书脊上同步绘制竖排书脊文字
-      if (showSpineText) {
+      if (showSpineText && cover.mode !== 'full-spread' && spineMm > 0) {
         const chars = Array.from(spineTextValue.trim());
         const fontPx = Math.max(11, Math.round(spineTextSize * 2.1));
         const step = Math.round(fontPx * 1.28);
@@ -506,12 +520,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                       style={{ width: 175, aspectRatio: `${trimW} / ${trimH}`, background: cover.bgColor }}
                     >
                       {cover.mode === 'full-spread' && fullUrl ? (
-                        <img
-                          src={fullUrl}
-                          alt="背面封底"
-                          className="absolute inset-y-0 left-0 max-w-none h-full object-cover"
-                          style={{ width: `${(spreadTrimW / trimW) * 100}%`, transform: imgTransform }}
-                        />
+                          <CoverRegion image={spreadImage} drawing={drawing} region={geometry.panels.back} label="封底预览" />
                       ) : backUrl ? (
                         <img src={backUrl} alt="背面封底" className="w-full h-full object-cover" style={{ transform: imgTransform }} />
                       ) : (
@@ -529,26 +538,17 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                     <div
                       className="relative overflow-hidden shadow-lg border border-black/15 rounded-[1px] flex items-center justify-center"
                       style={{
-                        width: Math.max(18, Math.round((spineMm / trimW) * 175)),
+                        width: (spineMm / trimW) * 175,
                         height: Math.round((trimH / trimW) * 175),
                         background: cover.spineColor,
                       }}
                     >
                       {cover.mode === 'full-spread' && fullUrl ? (
-                        <img
-                          src={fullUrl}
-                          alt="书脊"
-                          className="absolute inset-y-0 max-w-none h-full object-cover"
-                          style={{
-                            width: `${(spreadTrimW / spineMm) * 100}%`,
-                            left: `${-(trimW / spineMm) * 100}%`,
-                            transform: imgTransform,
-                          }}
-                        />
+                          <CoverRegion image={spreadImage} drawing={drawing} region={geometry.panels.spine} label="书脊预览" />
                       ) : spineUrl ? (
                         <img src={spineUrl} alt="书脊背景" className="w-full h-full object-cover" />
                       ) : null}
-                      {showSpineText && (
+                      {showSpineText && spineMm > 0 && !(cover.mode === 'full-spread' && fullUrl) && (
                         <span
                           className="relative z-10 font-serif-sc tracking-widest truncate px-0.5 select-none"
                           style={{
@@ -573,12 +573,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                       style={{ width: 175, aspectRatio: `${trimW} / ${trimH}`, background: cover.bgColor }}
                     >
                       {cover.mode === 'full-spread' && fullUrl ? (
-                        <img
-                          src={fullUrl}
-                          alt="正面封面"
-                          className="absolute inset-y-0 right-0 max-w-none h-full object-cover"
-                          style={{ width: `${(spreadTrimW / trimW) * 100}%`, transform: imgTransform }}
-                        />
+                          <CoverRegion image={spreadImage} drawing={drawing} region={geometry.panels.front} label="封面预览" />
                       ) : frontUrl ? (
                         <img src={frontUrl} alt="正面封面" className="w-full h-full object-cover" style={{ transform: imgTransform }} />
                       ) : (
@@ -604,7 +599,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                       <div
                         className="relative overflow-hidden shadow-xl border border-black/15 rounded-l-[2px]"
                         style={{
-                          width: 132,
+                          width: 145,
                           height: Math.round((trimH / trimW) * 145),
                           background: cover.bgColor,
                           transform: 'rotateY(24deg)',
@@ -613,12 +608,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                         }}
                       >
                         {cover.mode === 'full-spread' && fullUrl ? (
-                          <img
-                            src={fullUrl}
-                            alt=""
-                            className="absolute inset-y-0 left-0 max-w-none h-full object-cover"
-                            style={{ width: `${(spreadTrimW / trimW) * 100}%`, transform: imgTransform }}
-                          />
+                          <CoverRegion image={spreadImage} drawing={drawing} region={geometry.panels.back} label="封底预览" />
                         ) : backUrl ? (
                           <img src={backUrl} alt="" className="w-full h-full object-cover" style={{ transform: imgTransform }} />
                         ) : (
@@ -632,26 +622,17 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                       <div
                         className="relative overflow-hidden border-y border-black/20 shadow-md flex items-center justify-center"
                         style={{
-                          width: Math.max(16, Math.round((spineMm / trimW) * 150)),
+                          width: (spineMm / trimW) * 145,
                           height: Math.round((trimH / trimW) * 145),
                           background: cover.spineColor,
                         }}
                       >
                         {cover.mode === 'full-spread' && fullUrl ? (
-                          <img
-                            src={fullUrl}
-                            alt=""
-                            className="absolute inset-y-0 max-w-none h-full object-cover"
-                            style={{
-                              width: `${(spreadTrimW / spineMm) * 100}%`,
-                              left: `${-(trimW / spineMm) * 100}%`,
-                              transform: imgTransform,
-                            }}
-                          />
+                          <CoverRegion image={spreadImage} drawing={drawing} region={geometry.panels.spine} label="书脊预览" />
                         ) : spineUrl ? (
                           <img src={spineUrl} alt="" className="w-full h-full object-cover" />
                         ) : null}
-                        {showSpineText && (
+                        {showSpineText && spineMm > 0 && !(cover.mode === 'full-spread' && fullUrl) && (
                           <span
                             className="relative z-10 font-serif-sc truncate select-none"
                             style={{
@@ -676,12 +657,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                         }}
                       >
                         {cover.mode === 'full-spread' && fullUrl ? (
-                          <img
-                            src={fullUrl}
-                            alt=""
-                            className="absolute inset-y-0 right-0 max-w-none h-full object-cover"
-                            style={{ width: `${(spreadTrimW / trimW) * 100}%`, transform: imgTransform }}
-                          />
+                          <CoverRegion image={spreadImage} drawing={drawing} region={geometry.panels.front} label="封面预览" />
                         ) : frontUrl ? (
                           <img src={frontUrl} alt="" className="w-full h-full object-cover" style={{ transform: imgTransform }} />
                         ) : (
@@ -704,7 +680,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                   style={{ aspectRatio: `${spreadBleedW} / ${spreadBleedH}`, background: cover.bgColor }}
                 >
                   {cover.mode === 'full-spread' && fullUrl ? (
-                    <img src={fullUrl} alt="全展开封面" className="w-full h-full object-cover" style={{ transform: imgTransform }} />
+                          <CoverRegion image={spreadImage} drawing={drawing} region={wholeSpread} label="全展开封面" />
                   ) : (
                     <div className="absolute inset-0 flex">
                       <div className="relative overflow-hidden" style={{ width: `${backEndPct}%` }}>
@@ -712,7 +688,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                       </div>
                       <div className="relative overflow-hidden flex items-center justify-center" style={{ width: `${spineEndPct - backEndPct}%`, background: cover.spineColor }}>
                         {spineUrl && <img src={spineUrl} alt="书脊" className="absolute inset-0 w-full h-full object-cover" />}
-                        {showSpineText && (
+                        {showSpineText && spineMm > 0 && !(cover.mode === 'full-spread' && fullUrl) && (
                           <span
                             className="relative z-10 font-serif-sc tracking-widest truncate select-none"
                             style={{
