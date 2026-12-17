@@ -206,6 +206,16 @@ export interface ColophonConfig {
   notice: string;
 }
 
+export interface CoverAdaptationSettings {
+  method: 'stretch' | 'color' | 'mirror' | 'gradient';
+  direction: 'both' | 'left' | 'right';
+  sampleWidthMm: number;
+  color: string;
+  endColor: string;
+  cropAnchor: number;
+  confirmedKey?: string;
+}
+
 export interface CoverMockupConfig {
   mode: 'split' | 'full-spread';
   frontAssetId?: string;
@@ -220,6 +230,7 @@ export interface CoverMockupConfig {
   sourceTrimHeightMm?: number;
   sourceSpineMethod?: 'image' | 'manual';
   printerSpineMm?: number;
+  adaptation?: CoverAdaptationSettings;
   bgColor: string;
   spineColor: string;
   showSpineText?: boolean;

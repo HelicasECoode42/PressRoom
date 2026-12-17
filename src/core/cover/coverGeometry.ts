@@ -66,3 +66,58 @@ export function inferSpineMm(width: number, height: number, bleed: number,
   if (spine < -1e-8 || spine > 500) return undefined;
   return Math.max(0, Math.round(spine * 100) / 100);
 }
+
+export type ExtensionMethod = 'stretch' | 'color' | 'mirror' | 'gradient';
+export interface AdaptationOptions {
+  method: ExtensionMethod;
+  direction: 'both' | 'left' | 'right';
+  sampleWidthMm: number;
+  color: string;
+  endColor: string;
+  cropAnchor: number;
+}
+export interface CoverSegment {
+  kind: 'copy' | ExtensionMethod;
+  sourceX: number;
+  sourceWidth: number;
+  x: number;
+  width: number;
+}
+export interface CoverAdaptation {
+  source: CoverGeometry;
+  target: CoverGeometry;
+  segments: CoverSegment[];
+}
+
+/** Preserve the full front/back and outside bleed. All edits occur at the spine. */
+export function planCoverAdaptation(source: CoverGeometry, targetSpine: number, options: AdaptationOptions): CoverAdaptation {
+  const { back, spine } = source.panels;
+  const target = coverGeometry(back.width, back.height, targetSpine, back.x);
+  const a = spine.x, b = a + spine.width;
+  const segments: CoverSegment[] = [];
+  let cursor = 0;
+  const add = (kind: CoverSegment['kind'], sourceX: number, sourceWidth: number, width: number) => {
+    if (width <= 1e-9) return;
+    segments.push({ kind, sourceX, sourceWidth, x: cursor, width });
+    cursor += width;
+  };
+  add('copy', 0, a, a);
+  const delta = targetSpine - spine.width;
+  if (delta > 0) {
+    const left = options.direction === 'left' ? delta : options.direction === 'right' ? 0 : delta / 2;
+    const right = delta - left;
+    const sample = Math.max(0.1, Math.min(20, options.sampleWidthMm));
+    const band = Math.min(sample, spine.width > 0 ? spine.width / 2 : back.width);
+    const lx = spine.width > 0 ? a : a - band;
+    const rx = spine.width > 0 ? b - band : b;
+    add(options.method, lx, band, left);
+    add('copy', a, spine.width, spine.width);
+    add(options.method, rx, band, right);
+  } else {
+    const keep = Math.max(0, targetSpine);
+    const cutLeft = (spine.width - keep) * Math.max(0, Math.min(1, options.cropAnchor));
+    add('copy', a + cutLeft, keep, keep);
+  }
+  add('copy', b, source.width - b, source.width - b);
+  return { source, target, segments };
+}

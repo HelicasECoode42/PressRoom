@@ -411,6 +411,16 @@ function sanitizeCoverConfig(raw: unknown): CoverMockupConfig | undefined {
       ? raw.sourceSpineMethod : undefined,
     printerSpineMm: typeof raw.printerSpineMm === 'number' && Number.isFinite(raw.printerSpineMm)
       ? clampNumber(raw.printerSpineMm, 0, 0, 500) : undefined,
+    adaptation: isPlain(raw.adaptation) ? {
+      method: pickEnum(raw.adaptation.method, ['stretch', 'color', 'mirror', 'gradient'] as const, 'stretch'),
+      direction: pickEnum(raw.adaptation.direction, ['both', 'left', 'right'] as const, 'both'),
+      sampleWidthMm: clampNumber(raw.adaptation.sampleWidthMm, 0.5, 0.1, 20),
+      color: safeColor(raw.adaptation.color, '#292524'),
+      endColor: safeColor(raw.adaptation.endColor, '#292524'),
+      cropAnchor: clampNumber(raw.adaptation.cropAnchor, 0.5, 0, 1),
+      confirmedKey: typeof raw.adaptation.confirmedKey === 'string' && raw.adaptation.confirmedKey.length < 2000
+        ? raw.adaptation.confirmedKey : undefined,
+    } : undefined,
     bgColor: safeColor(raw.bgColor, '#f4f1ea'),
     spineColor: safeColor(raw.spineColor, '#292524'),
     showSpineText: raw.showSpineText !== false,
