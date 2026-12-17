@@ -1648,6 +1648,9 @@ export default function App() {
                       s.paper.paperWeightGsm = paperWeightGsm;
                     })
                   }
+                  onChangeSheetThickness={(sheetThicknessMm) =>
+                    store.updateStyle((s) => { s.paper.sheetThicknessMm = sheetThicknessMm; })
+                  }
                   onChangeTrailingBlanks={(count) =>
                     store.updateStyle((s) => {
                       s.paper.trailingBlankPages = count;

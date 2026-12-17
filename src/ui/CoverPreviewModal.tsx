@@ -87,15 +87,19 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
   const showSpineText = cover.showSpineText !== false && spineTextValue.trim().length > 0;
   const spineTextColor = cover.spineTextColor ?? '#ffffff';
   const spineTextSize = cover.spineTextSize ?? 10;
+  const saddle = book.style.paper.binding === 'saddle-stitch';
   const trimW = spec.trimWidthMm;
   const trimH = spec.trimHeightMm;
   const bleed = cover.sourceBleedMm ?? 3;
+  const sourceW = cover.sourceTrimWidthMm ?? trimW;
+  const sourceH = cover.sourceTrimHeightMm ?? trimH;
   const spineMm = cover.mode === 'full-spread'
-    ? (cover.sourceSpineMm ?? spec.estimatedSpineMm) : spec.estimatedSpineMm;
+    ? (cover.sourceSpineMm ?? 0) : (cover.spineBgAssetId ? (cover.sourceSpineMm ?? spec.estimatedSpineMm) : 0);
+  const targetSpineMm = saddle ? 0 : (cover.printerSpineMm ?? spec.estimatedSpineMm);
   const spreadTrimW = trimW * 2 + spineMm;
   const spreadBleedW = spreadTrimW + bleed * 2;
   const spreadBleedH = trimH + bleed * 2;
-  const geometry = coverGeometry(trimW, trimH, spineMm, bleed);
+  const geometry = coverGeometry(sourceW, sourceH, spineMm, bleed);
   const drawing = {
     geometry, zoom: cover.zoom, offsetX: cover.offsetX, offsetY: cover.offsetY,
     background: cover.bgColor, spineBackground: cover.spineColor,
@@ -142,11 +146,21 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
   }, [fullUrl]);
 
   const inferredSpine = spreadImage && spreadImage.src === fullUrl
-    ? inferSpineMm(trimW, trimH, bleed, spreadImage.naturalWidth, spreadImage.naturalHeight) : undefined;
+    ? inferSpineMm(sourceW, sourceH, bleed, spreadImage.naturalWidth, spreadImage.naturalHeight) : undefined;
+  useEffect(() => {
+    if (!fullUrl || !spreadImage || spreadImage.src !== fullUrl || cover.sourceTrimWidthMm !== undefined) return;
+    const inferred = inferSpineMm(sourceW, sourceH, bleed, spreadImage.naturalWidth, spreadImage.naturalHeight);
+    onUpdateCover({
+      sourceTrimWidthMm: trimW, sourceTrimHeightMm: trimH,
+      ...(cover.sourceSpineMm === undefined && inferred !== undefined
+        ? { sourceSpineMm: inferred, sourceSpineMethod: 'image' } : {}),
+    });
+  }, [fullUrl, spreadImage, cover.sourceTrimWidthMm, trimW, trimH, bleed, cover.sourceSpineMm, onUpdateCover]);
+
   const changeBleed = (value: number) => {
     if (!Number.isFinite(value) || value < 0 || value > 50) return;
     const inferred = spreadImage
-      ? inferSpineMm(trimW, trimH, value, spreadImage.naturalWidth, spreadImage.naturalHeight) : undefined;
+      ? inferSpineMm(sourceW, sourceH, value, spreadImage.naturalWidth, spreadImage.naturalHeight) : undefined;
     onUpdateCover({
       sourceBleedMm: value,
       ...(cover.sourceSpineMethod !== 'manual'
@@ -190,6 +204,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
         const inferred = inferSpineMm(trimW, trimH, bleed, img.naturalWidth, img.naturalHeight);
         onUpdateCover({
           [slot]: assetId, mode: 'full-spread',
+          sourceTrimWidthMm: trimW, sourceTrimHeightMm: trimH,
           sourceSpineMm: inferred,
           sourceSpineMethod: inferred === undefined ? undefined : 'image',
         });
@@ -461,6 +476,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
               <div className="rounded-lg border border-stone-200 bg-white p-2.5 space-y-2">
                 <div className="font-medium text-stone-800">画稿尺寸</div>
                 <div className="text-[11px] text-stone-600">书籍预估厚度 {spec.estimatedSpineMm} mm</div>
+                <div className="text-[11px] text-stone-600">目标书脊 {targetSpineMm} mm{ saddle ? '（骑马钉）' : ''}</div>
                 <label className="flex items-center justify-between gap-2">
                   <span>原图单边出血（mm）</span>
                   <input type="number" min={0} max={50} step={0.25} value={bleed}

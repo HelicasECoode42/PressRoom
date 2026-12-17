@@ -258,6 +258,9 @@ export function sanitizeStyle(raw: unknown, fallback: BookStyle = createStandard
   merged.paper.paperWeightGsm = ([70, 80, 100] as const).includes(merged.paper.paperWeightGsm as 80)
     ? (merged.paper.paperWeightGsm as 70 | 80 | 100)
     : 80;
+  merged.paper.sheetThicknessMm = typeof merged.paper.sheetThicknessMm === 'number' &&
+    Number.isFinite(merged.paper.sheetThicknessMm) && merged.paper.sheetThicknessMm >= 0.01 &&
+    merged.paper.sheetThicknessMm <= 1 ? merged.paper.sheetThicknessMm : undefined;
   merged.paper.paperType = pickEnum(merged.paper.paperType, PAPER_TYPES, 'dowling');
   merged.paper.columns = merged.paper.columns === 2 ? 2 : 1;
   merged.paper.paperBgPreview = safeColor(merged.paper.paperBgPreview, fallback.paper.paperBgPreview);
@@ -400,6 +403,10 @@ function sanitizeCoverConfig(raw: unknown): CoverMockupConfig | undefined {
     sourceBleedMm: clampNumber(raw.sourceBleedMm, 3, 0, 50),
     sourceSpineMm: typeof raw.sourceSpineMm === 'number' && Number.isFinite(raw.sourceSpineMm)
       ? clampNumber(raw.sourceSpineMm, 0, 0, 500) : undefined,
+    sourceTrimWidthMm: typeof raw.sourceTrimWidthMm === 'number' && Number.isFinite(raw.sourceTrimWidthMm)
+      ? clampNumber(raw.sourceTrimWidthMm, 148, 60, 600) : undefined,
+    sourceTrimHeightMm: typeof raw.sourceTrimHeightMm === 'number' && Number.isFinite(raw.sourceTrimHeightMm)
+      ? clampNumber(raw.sourceTrimHeightMm, 210, 60, 600) : undefined,
     sourceSpineMethod: raw.sourceSpineMethod === 'image' || raw.sourceSpineMethod === 'manual'
       ? raw.sourceSpineMethod : undefined,
     printerSpineMm: typeof raw.printerSpineMm === 'number' && Number.isFinite(raw.printerSpineMm)

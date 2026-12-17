@@ -130,9 +130,12 @@ export function estimateSpineMm(
   interiorPages: number,
   paperType: BookStyle['paper']['paperType'],
   weightGsm: BookStyle['paper']['paperWeightGsm'],
+  measuredThicknessMm?: number,
 ): number {
   const key = `${paperType}-${weightGsm}`;
-  const thickness = SHEET_THICKNESS_MM[key] ?? 0.1;
+  const thickness = measuredThicknessMm !== undefined && Number.isFinite(measuredThicknessMm) &&
+    measuredThicknessMm >= 0.01 && measuredThicknessMm <= 1
+    ? measuredThicknessMm : (SHEET_THICKNESS_MM[key] ?? 0.1);
   const raw = (interiorPages / 2) * thickness + 0.5;
   return Math.ceil(raw * 2) / 2;
 }

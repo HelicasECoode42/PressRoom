@@ -152,7 +152,7 @@ export function evaluatePrintSpec(style: BookStyle, totalPhysicalPages: number):
 
   const spine = binding === 'saddle-stitch'
     ? 0
-    : estimateSpineMm(pages + padPagesNeeded, style.paper.paperType, style.paper.paperWeightGsm);
+    : estimateSpineMm(pages + padPagesNeeded, style.paper.paperType, style.paper.paperWeightGsm, style.paper.sheetThicknessMm);
 
   const bleedNote =
     binding === 'saddle-stitch'
