@@ -31,3 +31,26 @@ describe('cover geometry', () => {
     expect(() => coverGeometry(148, NaN, 1, 3)).toThrow();
   });
 });
+
+import { inferSpineMm } from '../cover/coverGeometry';
+
+describe('inferSpineMm', () => {
+  it.each([0, 0.8, 1.5, 3.25, 30])('infers %s mm with different bleeds', (spine) => {
+    for (const bleed of [0, 3, 5, 7.5]) {
+      expect(inferSpineMm(148, 210, bleed, (296 + spine + 2 * bleed) * 20,
+        (210 + 2 * bleed) * 20)).toBe(spine);
+    }
+  });
+
+  it('rejects impossible dimensions and warns callers via undefined', () => {
+    expect(inferSpineMm(148, 210, 3, 5000, 4320)).toBeUndefined();
+    expect(inferSpineMm(148, 210, 3, 0, 4320)).toBeUndefined();
+    expect(inferSpineMm(148, 210, -3, 6070, 4320)).toBeUndefined();
+  });
+
+  it('cannot distinguish extra white margins from a wider spine using dimensions alone', () => {
+    const inferred = inferSpineMm(148, 210, 3, 6270, 4320);
+    expect(inferred).toBe(11.5);
+    // Image content or user confirmation is needed to detect the extra margin.
+  });
+});

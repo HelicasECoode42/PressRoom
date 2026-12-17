@@ -7,8 +7,8 @@ import { db } from '../infra/db';
 import { triggerBlobDownload } from '../infra/exporters';
 import { ModalShell } from './ModalShell';
 import { CoverRegion } from './CoverRegion';
-import { coverGeometry } from '../core/cover/coverGeometry';
-import { drawCoverPanel } from '../infra/coverRenderer';
+import { coverGeometry, inferSpineMm } from '../core/cover/coverGeometry';
+import { drawCoverPanel, inspectWhiteEdges } from '../infra/coverRenderer';
 
 interface Props {
   open: boolean;
@@ -20,7 +20,7 @@ interface Props {
 }
 
 const DEFAULT_COVER: CoverMockupConfig = {
-  mode: 'split',
+  mode: 'full-spread',
   bgColor: '#f4f1ea',
   spineColor: '#292524',
   showSpineText: true,
@@ -77,6 +77,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [exporting, setExporting] = useState(false);
   const [spreadImage, setSpreadImage] = useState<HTMLImageElement>();
+  const [whiteEdgeHint, setWhiteEdgeHint] = useState(false);
   const ownedUrlsRef = useRef<string[]>([]);
 
   const cover: CoverMockupConfig = { ...DEFAULT_COVER, ...book.cover };
@@ -86,8 +87,9 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
   const spineTextSize = cover.spineTextSize ?? 10;
   const trimW = spec.trimWidthMm;
   const trimH = spec.trimHeightMm;
-  const bleed = 3; // 封面印厂固定 3mm 出血
-  const spineMm = spec.estimatedSpineMm;
+  const bleed = cover.sourceBleedMm ?? 3;
+  const spineMm = cover.mode === 'full-spread'
+    ? (cover.sourceSpineMm ?? spec.estimatedSpineMm) : spec.estimatedSpineMm;
   const spreadTrimW = trimW * 2 + spineMm;
   const spreadBleedW = spreadTrimW + bleed * 2;
   const spreadBleedH = trimH + bleed * 2;
@@ -129,10 +131,26 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
     let active = true;
     setSpreadImage(undefined);
     if (fullUrl) void loadImg(fullUrl).then((image) => {
-      if (active) setSpreadImage(image);
+      if (active) {
+        setSpreadImage(image);
+        setWhiteEdgeHint(inspectWhiteEdges(image));
+      }
     }).catch(() => { if (active) onNotify('无法读取展开封面图'); });
     return () => { active = false; };
   }, [fullUrl]);
+
+  const inferredSpine = spreadImage && spreadImage.src === fullUrl
+    ? inferSpineMm(trimW, trimH, bleed, spreadImage.naturalWidth, spreadImage.naturalHeight) : undefined;
+  const changeBleed = (value: number) => {
+    if (!Number.isFinite(value) || value < 0 || value > 50) return;
+    const inferred = spreadImage
+      ? inferSpineMm(trimW, trimH, value, spreadImage.naturalWidth, spreadImage.naturalHeight) : undefined;
+    onUpdateCover({
+      sourceBleedMm: value,
+      ...(cover.sourceSpineMethod !== 'manual' && inferred !== undefined
+        ? { sourceSpineMm: inferred, sourceSpineMethod: 'image' } : {}),
+    });
+  };
 
   const handleUpload = async (
     slot: 'frontAssetId' | 'backAssetId' | 'spineBgAssetId' | 'fullSpreadAssetId',
@@ -166,7 +184,16 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
       });
       ownedUrlsRef.current.push(objectUrl);
       setUrls((prev) => ({ ...prev, [assetId]: objectUrl }));
-      onUpdateCover({ [slot]: assetId });
+      if (slot === 'fullSpreadAssetId') {
+        const inferred = inferSpineMm(trimW, trimH, bleed, img.naturalWidth, img.naturalHeight);
+        onUpdateCover({
+          [slot]: assetId, mode: 'full-spread',
+          sourceSpineMm: inferred,
+          sourceSpineMethod: inferred === undefined ? undefined : 'image',
+        });
+      } else {
+        onUpdateCover({ [slot]: assetId });
+      }
       onNotify('封面素材已存入本地工程');
     } catch (err) {
       URL.revokeObjectURL(objectUrl);
@@ -378,7 +405,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
               <label className="block px-3 py-3 rounded-lg border border-dashed border-stone-300 bg-white hover:bg-stone-50 cursor-pointer text-center space-y-1">
                 <ImagePlus className="w-4 h-4 mx-auto text-stone-500" />
                 <div className="font-medium text-stone-800">{fullUrl ? '更换全展开封面图' : '导入整张展开封面图'}</div>
-                <div className="text-[10px] text-stone-500">左封底 + 中书脊 + 右封面（含 3mm 出血参考）</div>
+                <div className="text-[10px] text-stone-500">左封底 + 中书脊 + 右封面（默认含 3mm 出血）</div>
                 <input type="file" accept="image/*" className="hidden" onChange={(e) => void handleUpload('fullSpreadAssetId', e.target.files?.[0])} />
               </label>
             )}
@@ -393,6 +420,63 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                 <input type="color" value={cover.spineColor} onChange={(e) => onUpdateCover({ spineColor: e.target.value })} className="w-5 h-5 border-0 bg-transparent cursor-pointer" />
               </label>
             </div>
+
+            {cover.mode === 'full-spread' && (
+              <div className="rounded-lg border border-stone-200 bg-white p-2.5 space-y-2">
+                <div className="font-medium text-stone-800">画稿尺寸</div>
+                <div className="text-[11px] text-stone-600">书籍预估厚度 {spec.estimatedSpineMm} mm</div>
+                <label className="flex items-center justify-between gap-2">
+                  <span>原图单边出血（mm）</span>
+                  <input type="number" min={0} max={50} step={0.25} value={bleed}
+                    onChange={(e) => changeBleed(Number(e.target.value))}
+                    className="w-16 rounded border border-stone-200 px-1.5 py-1" />
+                </label>
+                <label className="flex items-center justify-between gap-2">
+                  <span>画稿书脊（mm）</span>
+                  <input key={spineMm} type="number" min={0} max={500} step={0.01} defaultValue={spineMm}
+                    onBlur={(e) => {
+                      const value = Number(e.target.value);
+                      if (e.target.value !== '' && Number.isFinite(value) && value >= 0 && value <= 500)
+                        onUpdateCover({ sourceSpineMm: value, sourceSpineMethod: 'manual' });
+                      else e.target.value = String(spineMm);
+                    }} className="w-16 rounded border border-stone-200 px-1.5 py-1" />
+                </label>
+                <div className="text-[10px] text-stone-500">
+                  {cover.sourceSpineMethod === 'manual' ? '手动指定' : cover.sourceSpineMethod === 'image' ? '按原图比例反推' : '暂用书籍预估值'}
+                  {inferredSpine !== undefined && (
+                    <button type="button" className="ml-2 underline"
+                      onClick={() => onUpdateCover({ sourceSpineMm: inferredSpine, sourceSpineMethod: 'image' })}>
+                      重新按原图计算
+                    </button>
+                  )}
+                </div>
+                <label className="flex items-center justify-between gap-2">
+                  <span>印厂实测（选填）</span>
+                  <input key={cover.printerSpineMm ?? 'empty'} type="number" min={0} max={500} step={0.01}
+                    defaultValue={cover.printerSpineMm ?? ''} placeholder="mm"
+                    onBlur={(e) => {
+                      const value = Number(e.target.value);
+                      if (e.target.value === '') onUpdateCover({ printerSpineMm: undefined });
+                      else if (Number.isFinite(value) && value >= 0 && value <= 500)
+                        onUpdateCover({ printerSpineMm: value });
+                      else e.target.value = String(cover.printerSpineMm ?? '');
+                    }} className="w-16 rounded border border-stone-200 px-1.5 py-1" />
+                </label>
+                {fullUrl && Math.abs(spineMm - (cover.printerSpineMm ?? spec.estimatedSpineMm)) > 0.5 && (
+                  <p className="text-amber-700">画稿书脊为 {spineMm} mm，{cover.printerSpineMm !== undefined ? '印厂实测' : '书籍预估'}为 {cover.printerSpineMm ?? spec.estimatedSpineMm} mm。已按画稿尺寸预览，请在送印前核对。</p>
+                )}
+                {fullUrl && whiteEdgeHint && (
+                  <p className="text-amber-700">图片四周可能有白边。反推结果可能包含白边，请核对画稿折痕位置。</p>
+                )}
+                {fullUrl && spreadImage && inferredSpine === undefined && (
+                  <p className="text-amber-700">无法从图片比例推算书脊，请核对开本、出血和额外白边。</p>
+                )}
+                {fullUrl && inferredSpine !== undefined && Math.abs(inferredSpine - spineMm) > 0.5 && (
+                  <p className="text-amber-700">图片比例与当前画稿尺寸不一致，请核对折痕线及白边。</p>
+                )}
+                <p className="text-[10px] text-stone-500">反推假设封底与封面等宽、四边出血一致，且没有勒口或裁切标记。画稿尺寸在导入后保持不变。</p>
+              </div>
+            )}
 
             {/* 书脊文字自定义 */}
             <div className="rounded-lg border border-stone-200 bg-white p-2.5 space-y-2">
@@ -479,7 +563,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
             <div className="rounded-lg bg-white border border-stone-200 p-2.5 space-y-1 text-[11px]">
               <div className="font-medium text-stone-800">给画师 / 印厂的展开尺寸参考</div>
               <div className="font-mono text-stone-600">展开成品：{spreadTrimW} × {trimH} mm</div>
-              <div className="font-mono text-stone-900 font-medium">含 3mm 出血：{spreadBleedW} × {spreadBleedH} mm</div>
+              <div className="font-mono text-stone-900 font-medium">含 {bleed}mm 出血：{spreadBleedW} × {spreadBleedH} mm</div>
               <div className="text-[10px] text-stone-500">
                 书脊宽度按 {spec.totalPages}P 预估约 {spec.estimatedSpineMm}mm；实际送印请向印厂确认纸张实测厚度。
               </div>
@@ -505,7 +589,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                   tab === 'crop' ? 'bg-stone-900 text-white' : 'bg-white border border-stone-200 text-stone-600'
                 }`}
               >
-                印厂展开裁切预览（红=3mm出血 · 蓝=书脊）
+                印厂展开裁切预览（红=出血 · 蓝=书脊）
               </button>
             </div>
 
@@ -673,7 +757,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                 </div>
               </div>
             ) : (
-              /* 印厂展开裁切预览（红=3mm出血，黑=成品，蓝=书脊折痕） */
+              /* 印厂展开裁切预览（红=出血，黑=成品，蓝=书脊折痕） */
               <div className="my-auto flex flex-col items-center gap-3">
                 <div
                   className="relative w-full max-w-[660px] overflow-hidden shadow-xl border border-stone-300"
@@ -741,7 +825,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                   </span>
                 </div>
                 <div className="text-[11px] text-stone-600 font-mono">
-                  红色虚线外侧为固定 3mm 裁切出血区 · 蓝色虚线间为预估书脊区（重要文字/人脸请远离红线与蓝线至少 5mm）
+                  红色虚线外侧为 {bleed}mm 裁切出血区 · 蓝色虚线间为画稿书脊区（重要文字/人脸请远离红线与蓝线至少 5mm）
                 </div>
               </div>
             )}

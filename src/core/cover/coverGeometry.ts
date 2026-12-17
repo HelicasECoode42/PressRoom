@@ -55,3 +55,14 @@ export function sourceRect(panel: Rect, placement: Rect, imageWidth: number, ima
     height: panel.height / placement.height * imageHeight,
   };
 }
+
+/** Assumes an equal-width front and back, symmetric bleed and no marks or flaps. */
+export function inferSpineMm(width: number, height: number, bleed: number,
+  imageWidth: number, imageHeight: number): number | undefined {
+  if (![width, height, bleed, imageWidth, imageHeight].every(Number.isFinite) ||
+      width <= 0 || height <= 0 || bleed < 0 || imageWidth <= 0 || imageHeight <= 0) return undefined;
+  const spine = imageWidth / imageHeight * (height + 2 * bleed) - 2 * width - 2 * bleed;
+  // Floating point arithmetic can produce a tiny negative value for a zero spine.
+  if (spine < -1e-8 || spine > 500) return undefined;
+  return Math.max(0, Math.round(spine * 100) / 100);
+}

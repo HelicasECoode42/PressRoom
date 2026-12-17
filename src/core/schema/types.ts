@@ -210,6 +210,12 @@ export interface CoverMockupConfig {
   backAssetId?: string;
   spineBgAssetId?: string;
   fullSpreadAssetId?: string;
+  /** Bleed included in the artist's source image, in mm. */
+  sourceBleedMm?: number;
+  /** Confirmed source spine. Kept stable when the manuscript page count changes. */
+  sourceSpineMm?: number;
+  sourceSpineMethod?: 'image' | 'manual';
+  printerSpineMm?: number;
   bgColor: string;
   spineColor: string;
   showSpineText?: boolean;

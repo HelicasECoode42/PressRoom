@@ -397,6 +397,13 @@ function sanitizeCoverConfig(raw: unknown): CoverMockupConfig | undefined {
     backAssetId: optId(raw.backAssetId),
     spineBgAssetId: optId(raw.spineBgAssetId),
     fullSpreadAssetId: optId(raw.fullSpreadAssetId),
+    sourceBleedMm: clampNumber(raw.sourceBleedMm, 3, 0, 50),
+    sourceSpineMm: typeof raw.sourceSpineMm === 'number' && Number.isFinite(raw.sourceSpineMm)
+      ? clampNumber(raw.sourceSpineMm, 0, 0, 500) : undefined,
+    sourceSpineMethod: raw.sourceSpineMethod === 'image' || raw.sourceSpineMethod === 'manual'
+      ? raw.sourceSpineMethod : undefined,
+    printerSpineMm: typeof raw.printerSpineMm === 'number' && Number.isFinite(raw.printerSpineMm)
+      ? clampNumber(raw.printerSpineMm, 0, 0, 500) : undefined,
     bgColor: safeColor(raw.bgColor, '#f4f1ea'),
     spineColor: safeColor(raw.spineColor, '#292524'),
     showSpineText: raw.showSpineText !== false,

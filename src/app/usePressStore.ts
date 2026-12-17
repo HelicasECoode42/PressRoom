@@ -628,7 +628,7 @@ export const usePressStore = create<PressState>()(
           const b = d.books.find((x) => x.id === d.activeBookId);
           if (b) {
             const base: CoverMockupConfig = b.cover ?? {
-              mode: 'split',
+              mode: 'full-spread',
               bgColor: '#f4f1ea',
               spineColor: '#292524',
               zoom: 1,
