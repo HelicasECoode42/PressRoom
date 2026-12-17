@@ -30,3 +30,21 @@ describe('cover adaptation', () => {
     expect(estimateSpineMm(200, 'dowling', 80)).toBe(10.5);
   });
 });
+
+describe('source review and edge sampling', () => {
+  it('requires review for white borders and implausible spines', async () => {
+    const { isPlausibleSpine } = await import('../cover/coverGeometry');
+    expect(isPlausibleSpine(3.25, 2, false)).toBe(true);
+    expect(isPlausibleSpine(3.25, 2, true)).toBe(false);
+    expect(isPlausibleSpine(500, 2, false)).toBe(false);
+    expect(isPlausibleSpine(undefined, 2, false)).toBe(false);
+  });
+  it('anchors extension bands at the adjacent source edges', () => {
+    const plan = planCoverAdaptation(coverGeometry(148, 210, 5, 3), 7, options);
+    expect(plan.segments[1]).toMatchObject({ kind: 'stretch', reverse: true, anchor: 'right' });
+    expect(plan.segments[3]).toMatchObject({ kind: 'stretch', reverse: true, anchor: 'left' });
+    const zero = planCoverAdaptation(coverGeometry(148, 210, 0, 3), 5, { ...options, method: 'mirror' });
+    expect(zero.segments[1]).toMatchObject({ kind: 'mirror', reverse: false, anchor: 'right' });
+    expect(zero.segments[2]).toMatchObject({ kind: 'mirror', reverse: false, anchor: 'left' });
+  });
+});

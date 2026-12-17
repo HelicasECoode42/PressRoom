@@ -7,7 +7,7 @@ import { db } from '../infra/db';
 import { triggerBlobDownload } from '../infra/exporters';
 import { ModalShell } from './ModalShell';
 import { CoverRegion } from './CoverRegion';
-import { coverGeometry, inferSpineMm, planCoverAdaptation } from '../core/cover/coverGeometry';
+import { coverGeometry, inferSpineMm, isPlausibleSpine, planCoverAdaptation } from '../core/cover/coverGeometry';
 import { drawCoverPanel, inspectWhiteEdges, sampleCoverColor } from '../infra/coverRenderer';
 import { coverPixelCrops, exportCoverCrops, exportBookMockup, exportAdaptedCover } from '../infra/coverExports';
 import type { CoverPanel } from '../core/cover/coverGeometry';
@@ -195,15 +195,27 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
     const inferred = inferSpineMm(sourceW, sourceH, bleed, spreadImage.naturalWidth, spreadImage.naturalHeight);
     onUpdateCover({
       sourceTrimWidthMm: trimW, sourceTrimHeightMm: trimH,
-      ...(cover.sourceSpineMm === undefined && inferred !== undefined
+      ...(cover.sourceSpineMm === undefined && isPlausibleSpine(inferred, spec.estimatedSpineMm, inspectWhiteEdges(spreadImage))
         ? { sourceSpineMm: inferred, sourceSpineMethod: 'image' } : {}),
     });
   }, [fullUrl, spreadImage, cover.sourceTrimWidthMm, trimW, trimH, bleed, cover.sourceSpineMm, onUpdateCover]);
 
+  useEffect(() => {
+    if (!open || cover.mode !== 'split' || cover.sourceTrimWidthMm !== undefined ||
+        !(cover.frontAssetId || cover.backAssetId || cover.spineBgAssetId)) return;
+    onUpdateCover({
+      sourceTrimWidthMm: trimW, sourceTrimHeightMm: trimH,
+      ...(cover.spineBgAssetId && cover.sourceSpineMm === undefined
+        ? { sourceSpineMm: spec.estimatedSpineMm, sourceSpineMethod: 'manual' } : {}),
+    });
+  }, [open, cover.mode, cover.sourceTrimWidthMm, cover.frontAssetId, cover.backAssetId,
+    cover.spineBgAssetId, cover.sourceSpineMm, trimW, trimH, spec.estimatedSpineMm, onUpdateCover]);
+
   const changeBleed = (value: number) => {
     if (!Number.isFinite(value) || value < 0 || value > 50) return;
-    const inferred = spreadImage
+    const candidate = spreadImage
       ? inferSpineMm(sourceW, sourceH, value, spreadImage.naturalWidth, spreadImage.naturalHeight) : undefined;
+    const inferred = isPlausibleSpine(candidate, spec.estimatedSpineMm, whiteEdgeHint) ? candidate : undefined;
     onUpdateCover({
       sourceBleedMm: value,
       ...(cover.sourceSpineMethod !== 'manual'
@@ -248,13 +260,13 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
         onUpdateCover({
           [slot]: assetId, mode: 'full-spread',
           sourceTrimWidthMm: trimW, sourceTrimHeightMm: trimH,
-          sourceSpineMm: inferred,
-          sourceSpineMethod: inferred === undefined ? undefined : 'image',
+          sourceSpineMm: isPlausibleSpine(inferred, spec.estimatedSpineMm, inspectWhiteEdges(img)) ? inferred : undefined,
+          sourceSpineMethod: isPlausibleSpine(inferred, spec.estimatedSpineMm, inspectWhiteEdges(img)) ? 'image' : undefined,
         });
       } else {
         onUpdateCover({
-          [slot]: assetId, sourceTrimWidthMm: trimW, sourceTrimHeightMm: trimH,
-          ...(slot === 'spineBgAssetId' ? { sourceSpineMm: spec.estimatedSpineMm, sourceSpineMethod: 'manual' } : {}),
+          [slot]: assetId, sourceTrimWidthMm: sourceW, sourceTrimHeightMm: sourceH,
+          ...(slot === 'spineBgAssetId' ? { sourceSpineMm: cover.sourceSpineMm ?? spec.estimatedSpineMm, sourceSpineMethod: 'manual' } : {}),
         });
       }
       onNotify('封面素材已存入本地工程');
@@ -265,7 +277,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
   };
 
   const handleExportParts = async (panel?: CoverPanel) => {
-    if (!spreadImage) return;
+    if (!spreadImage || cover.sourceSpineMm === undefined) return;
     setExporting(true);
     try {
       const crops = coverPixelCrops(sourceGeometry, spreadImage.naturalWidth, spreadImage.naturalHeight,
@@ -561,7 +573,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                 </label>
                 <label className="flex items-center justify-between gap-2">
                   <span>画稿书脊（mm）</span>
-                  <input key={spineMm} type="number" min={0} max={500} step={0.01} defaultValue={spineMm}
+                  <input key={spineMm} type="number" min={0} max={500} step={0.01} defaultValue={cover.sourceSpineMm ?? ''} placeholder="待确认"
                     onBlur={(e) => {
                       const value = Number(e.target.value);
                       if (e.target.value !== '' && Number.isFinite(value) && value >= 0 && value <= 500)
@@ -570,14 +582,48 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                     }} className="w-16 rounded border border-stone-200 px-1.5 py-1" />
                 </label>
                 <div className="text-[10px] text-stone-500">
-                  {cover.sourceSpineMethod === 'manual' ? '手动指定' : cover.sourceSpineMethod === 'image' ? '按原图比例反推' : '暂用书籍预估值'}
+                  {cover.sourceSpineMethod === 'manual' ? '手动指定' : cover.sourceSpineMethod === 'image' ? '按原图比例反推' : '待核对画稿书脊'}
                   {inferredSpine !== undefined && (
                     <button type="button" className="ml-2 underline"
                       onClick={() => onUpdateCover({ sourceSpineMm: inferredSpine, sourceSpineMethod: 'image' })}>
-                      重新按原图计算
+                      采用反推值
                     </button>
                   )}
                 </div>
+
+                {fullUrl && Math.abs(spineMm - (cover.printerSpineMm ?? spec.estimatedSpineMm)) > 0.5 && (
+                  <p className="text-amber-700">画稿书脊为 {spineMm} mm，{cover.printerSpineMm !== undefined ? '印厂实测' : '书籍预估'}为 {cover.printerSpineMm ?? spec.estimatedSpineMm} mm。已按目标尺寸预览，请在送印前核对。</p>
+                )}
+                {fullUrl && whiteEdgeHint && (
+                  <p className="text-amber-700">图片四周可能有白边。反推结果可能包含白边，请核对画稿折痕位置。</p>
+                )}
+                {fullUrl && cover.sourceSpineMm === undefined && inferredSpine !== undefined && (
+                  <p className="text-amber-700">比例推算为 {inferredSpine} mm，可能包含白边或标记。请核对后采用反推值或手动输入。</p>
+                )}
+                {fullUrl && spreadImage && inferredSpine === undefined && (
+                  <p className="text-amber-700">无法从图片比例推算书脊，请核对开本、出血和额外白边。</p>
+                )}
+                {fullUrl && inferredSpine !== undefined && Math.abs(inferredSpine - spineMm) > 0.5 && (
+                  <p className="text-amber-700">图片比例与当前画稿尺寸不一致，请核对折痕线及白边。</p>
+                )}
+                <p className="text-[10px] text-stone-500">反推假设封底与封面等宽、四边出血一致，且没有勒口或裁切标记。画稿尺寸在导入后保持不变。</p>
+              </div>
+            )}
+
+            {cover.mode === 'split' && cover.spineBgAssetId && (
+              <label className="flex items-center justify-between gap-2">
+                <span>画稿书脊（mm）</span>
+                <input key={spineMm} type="number" min={0} max={500} step={0.01} defaultValue={spineMm}
+                  onBlur={e => {
+                    const value = Number(e.target.value);
+                    if (e.target.value !== '' && Number.isFinite(value) && value >= 0 && value <= 500)
+                      onUpdateCover({ sourceSpineMm: value, sourceSpineMethod: 'manual' });
+                    else e.target.value = String(spineMm);
+                  }} className="w-16 rounded border px-1.5 py-1" />
+              </label>
+            )}
+            {!saddle && <div className="rounded-lg border bg-white p-2.5 space-y-1">
+              <div className="text-stone-600">书籍预估厚度 {spec.estimatedSpineMm} mm</div>
                 <label className="flex items-center justify-between gap-2">
                   <span>印厂实测（选填）</span>
                   <input key={cover.printerSpineMm ?? 'empty'} type="number" min={0} max={500} step={0.01}
@@ -590,32 +636,18 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                       else e.target.value = String(cover.printerSpineMm ?? '');
                     }} className="w-16 rounded border border-stone-200 px-1.5 py-1" />
                 </label>
-                {fullUrl && Math.abs(spineMm - (cover.printerSpineMm ?? spec.estimatedSpineMm)) > 0.5 && (
-                  <p className="text-amber-700">画稿书脊为 {spineMm} mm，{cover.printerSpineMm !== undefined ? '印厂实测' : '书籍预估'}为 {cover.printerSpineMm ?? spec.estimatedSpineMm} mm。已按目标尺寸预览，请在送印前核对。</p>
-                )}
-                {fullUrl && whiteEdgeHint && (
-                  <p className="text-amber-700">图片四周可能有白边。反推结果可能包含白边，请核对画稿折痕位置。</p>
-                )}
-                {fullUrl && spreadImage && inferredSpine === undefined && (
-                  <p className="text-amber-700">无法从图片比例推算书脊，请核对开本、出血和额外白边。</p>
-                )}
-                {fullUrl && inferredSpine !== undefined && Math.abs(inferredSpine - spineMm) > 0.5 && (
-                  <p className="text-amber-700">图片比例与当前画稿尺寸不一致，请核对折痕线及白边。</p>
-                )}
-                <p className="text-[10px] text-stone-500">反推假设封底与封面等宽、四边出血一致，且没有勒口或裁切标记。画稿尺寸在导入后保持不变。</p>
-              </div>
-            )}
+            </div>}
 
             {cover.mode === 'full-spread' && spreadImage && (
               <div className="rounded-lg border border-stone-200 bg-white p-2.5 space-y-2">
                 <div className="font-medium text-stone-800">导出原图裁切</div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {([['back', '封底 PNG'], ['spine', '书脊 PNG'], ['front', '封面 PNG']] as const).map(([panel, label]) => (
-                    <button key={panel} type="button" disabled={exporting || (panel === 'spine' && spineMm === 0)}
+                    <button key={panel} type="button" disabled={exporting || cover.sourceSpineMm === undefined || (panel === 'spine' && spineMm === 0)}
                       onClick={() => void handleExportParts(panel)}
                       className="rounded border border-stone-200 px-2 py-1.5 disabled:opacity-40">{label}</button>
                   ))}
-                  <button type="button" disabled={exporting} onClick={() => void handleExportParts()}
+                  <button type="button" disabled={exporting || cover.sourceSpineMm === undefined} onClick={() => void handleExportParts()}
                     className="rounded border border-stone-200 px-2 py-1.5 disabled:opacity-40">打包 ZIP</button>
                 </div>
                 <p className="text-[10px] text-stone-500">保留原图像素，去除外侧出血，不含软件叠加的文字。</p>

@@ -82,6 +82,8 @@ export interface CoverSegment {
   sourceWidth: number;
   x: number;
   width: number;
+  reverse?: boolean;
+  anchor?: 'left' | 'right';
 }
 export interface CoverAdaptation {
   source: CoverGeometry;
@@ -96,9 +98,9 @@ export function planCoverAdaptation(source: CoverGeometry, targetSpine: number, 
   const a = spine.x, b = a + spine.width;
   const segments: CoverSegment[] = [];
   let cursor = 0;
-  const add = (kind: CoverSegment['kind'], sourceX: number, sourceWidth: number, width: number) => {
+  const add = (kind: CoverSegment['kind'], sourceX: number, sourceWidth: number, width: number, reverse?: boolean, anchor?: 'left' | 'right') => {
     if (width <= 1e-9) return;
-    segments.push({ kind, sourceX, sourceWidth, x: cursor, width });
+    segments.push({ kind, sourceX, sourceWidth, x: cursor, width, reverse, anchor });
     cursor += width;
   };
   add('copy', 0, a, a);
@@ -110,9 +112,9 @@ export function planCoverAdaptation(source: CoverGeometry, targetSpine: number, 
     const band = Math.min(sample, spine.width > 0 ? spine.width / 2 : back.width);
     const lx = spine.width > 0 ? a : a - band;
     const rx = spine.width > 0 ? b - band : b;
-    add(options.method, lx, band, left);
+    add(options.method, lx, band, left, spine.width > 0, 'right');
     add('copy', a, spine.width, spine.width);
-    add(options.method, rx, band, right);
+    add(options.method, rx, band, right, spine.width > 0, 'left');
   } else {
     const keep = Math.max(0, targetSpine);
     const cutLeft = (spine.width - keep) * Math.max(0, Math.min(1, options.cropAnchor));
@@ -120,4 +122,11 @@ export function planCoverAdaptation(source: CoverGeometry, targetSpine: number, 
   }
   add('copy', b, source.width - b, source.width - b);
   return { source, target, segments };
+}
+
+/** Dimensions alone cannot identify flaps or crop marks. Treat unusually large estimates
+ * and possible white borders as requiring review before committing the source spine. */
+export function isPlausibleSpine(spine: number | undefined, estimated: number, whiteEdge: boolean): boolean {
+  return spine !== undefined && Number.isFinite(spine) && spine >= 0 &&
+    !whiteEdge && spine <= Math.max(60, Math.max(0, estimated) * 3 + 10);
 }

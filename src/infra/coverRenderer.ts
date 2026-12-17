@@ -56,10 +56,31 @@ export function drawSpreadRegion(
         const r = source.panels[panel];
         if (!img || r.width <= 0) continue;
         ctx.save();
-        ctx.beginPath(); ctx.rect(r.x, r.y, r.width, r.height); ctx.clip();
-        const scale = Math.max(r.width / img.naturalWidth, r.height / img.naturalHeight);
+        // Split images describe trim panels. Extend their outermost pixels into bleed.
+        const bleed = r.y;
+        const outer = { x: panel === 'back' ? 0 : r.x, y: 0,
+          width: r.width + (panel === 'spine' ? 0 : bleed), height: source.height };
+        ctx.beginPath(); ctx.rect(outer.x, outer.y, outer.width, outer.height); ctx.clip();
+        const scale = Math.max(r.width / img.naturalWidth, r.height / img.naturalHeight) * drawing.zoom;
         const w = img.naturalWidth * scale, h = img.naturalHeight * scale;
-        ctx.drawImage(img, r.x + (r.width - w) / 2, r.y + (r.height - h) / 2, w, h);
+        const x = r.x + (r.width - w) / 2 + r.width * drawing.offsetX / 100;
+        const y = r.y + (r.height - h) / 2 + r.height * drawing.offsetY / 100;
+        ctx.drawImage(img, x, y, w, h);
+        // Fill only the bleed area from the nearest rendered edge.
+        ctx.beginPath(); ctx.rect(outer.x, outer.y, outer.width, outer.height);
+        ctx.rect(r.x, r.y, r.width, r.height); ctx.clip('evenodd');
+        const sx = Math.max(0, Math.min(img.naturalWidth - 1, (r.x - x) / scale));
+        const sy = Math.max(0, Math.min(img.naturalHeight - 1, (r.y - y) / scale));
+        const sw = Math.max(1, Math.min(img.naturalWidth - sx, r.width / scale));
+        const sh = Math.max(1, Math.min(img.naturalHeight - sy, r.height / scale));
+        ctx.drawImage(img, sx, sy, sw, 1, r.x, 0, r.width, bleed);
+        ctx.drawImage(img, sx, sy + sh - 1, sw, 1, r.x, r.y + r.height, r.width, bleed);
+        if (panel !== 'spine') {
+          const left = panel === 'back';
+          const edgeX = left ? sx : sx + sw - 1;
+          const destX = left ? 0 : r.x + r.width;
+          ctx.drawImage(img, edgeX, sy, 1, sh, destX, 0, bleed, source.height);
+        }
         ctx.restore();
       }
     }
@@ -80,19 +101,23 @@ export function drawSpreadRegion(
           ctx.fillStyle = gradient;
         } else ctx.fillStyle = drawing.fillColor ?? drawing.spineBackground;
         ctx.fillRect(segment.x, 0, segment.width, geometry.height);
-      } else if (segment.kind === 'mirror') {
+      } else if (segment.kind === 'mirror' && segment.sourceWidth > 0) {
         const band = Math.max(segment.sourceWidth, segment.width / 256);
-        for (let i = 0, x = segment.x; x < segment.x + segment.width - 1e-9; i++, x += band) {
+        for (let i = 0; i * band < segment.width - 1e-9; i++) {
+          const rightAnchor = segment.anchor === 'right';
+          const x = rightAnchor ? segment.x + segment.width - (i + 1) * band : segment.x + i * band;
+          const reverse = rightAnchor ? !segment.reverse : !!segment.reverse;
+          const flip = i % 2 ? !reverse : reverse;
           ctx.save();
-          ctx.translate(x + (i % 2 ? band : 0), 0);
-          ctx.scale((i % 2 ? -1 : 1) * band / segment.sourceWidth, 1);
+          ctx.translate(x + (flip ? band : 0), 0);
+          ctx.scale((flip ? -1 : 1) * band / segment.sourceWidth, 1);
           ctx.translate(-segment.sourceX, 0);
           ctx.beginPath(); ctx.rect(segment.sourceX, 0, segment.sourceWidth, source.height); ctx.clip();
           paintSource(); ctx.restore();
         }
       } else if (segment.sourceWidth > 0) {
-        ctx.translate(segment.x, 0);
-        ctx.scale(segment.width / segment.sourceWidth, 1);
+        ctx.translate(segment.x + (segment.reverse ? segment.width : 0), 0);
+        ctx.scale((segment.reverse ? -1 : 1) * segment.width / segment.sourceWidth, 1);
         ctx.translate(-segment.sourceX, 0);
         paintSource();
       }
