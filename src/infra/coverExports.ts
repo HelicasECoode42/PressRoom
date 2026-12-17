@@ -109,3 +109,45 @@ export async function exportBookMockup(title: string, drawing: import('./coverRe
     (value) => value ? resolve(value) : reject(new Error('PNG 编码失败')), 'image/png'));
   triggerBlobDownload(blob, `${sanitizeFilename(title, 'book')}-mockup.png`);
 }
+
+/** Render from the original assets at their source pixel density, including new spine pixels. */
+export async function exportAdaptedCover(
+  title: string,
+  drawing: import('./coverRenderer').CoverDrawing,
+  sourcePixelHeight: number,
+  sourceHeightMm: number,
+  kind: 'spread' | 'zip' | CoverPanel,
+): Promise<void> {
+  const { drawSpreadRegion } = await import('./coverRenderer');
+  if (!(sourcePixelHeight > 0 && sourceHeightMm > 0)) throw new Error('原图尚未加载');
+  const scale = sourcePixelHeight / sourceHeightMm;
+  const filename = sanitizeFilename(title, 'book');
+  const render = async (region: Rect): Promise<Blob> => {
+    const width = Math.max(1, Math.round(region.width * scale));
+    const height = Math.max(1, Math.round(region.height * scale));
+    if (width * height > 40_000_000 || width > 32767 || height > 32767)
+      throw new Error('导出尺寸超过画布限制，请降低原图尺寸后重试');
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('无法创建画布');
+    drawSpreadRegion(ctx, drawing, region, width, height);
+    return new Promise((resolve, reject) => canvas.toBlob(
+      blob => blob ? resolve(blob) : reject(new Error('PNG 编码失败')), 'image/png'));
+  };
+  if (kind === 'spread') {
+    triggerBlobDownload(await render({ x: 0, y: 0, width: drawing.geometry.width, height: drawing.geometry.height }),
+      `${filename}-adapted-spread.png`);
+  } else if (kind === 'zip') {
+    const zip = new JSZip();
+    for (const panel of ['back', 'spine', 'front'] as const) {
+      const region = drawing.geometry.panels[panel];
+      if (region.width > 0) zip.file(`${filename}-${names[panel]}.png`, await render(region));
+    }
+    triggerBlobDownload(await zip.generateAsync({ type: 'blob' }), `${filename}-adapted-parts.zip`);
+  } else {
+    const region = drawing.geometry.panels[kind];
+    if (region.width <= 0) throw new Error('当前没有此裁切区域');
+    triggerBlobDownload(await render(region), `${filename}-adapted-${names[kind]}.png`);
+  }
+}

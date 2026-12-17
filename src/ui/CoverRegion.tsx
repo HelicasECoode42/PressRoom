@@ -7,10 +7,11 @@ interface Props {
   drawing: Omit<CoverDrawing, 'image'>;
   region: Rect;
   label: string;
+  pixelSize?: { width: number; height: number };
 }
 
 /** A panel and the full spread use the same physical coordinates as PNG export. */
-export function CoverRegion({ image, drawing, region, label }: Props) {
+export function CoverRegion({ image, drawing, region, label, pixelSize }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const target = canvas.current;
@@ -23,7 +24,7 @@ export function CoverRegion({ image, drawing, region, label }: Props) {
   }, [ image, drawing, region ]);
   const scale = Math.min(4, 2048 / Math.max(region.width, region.height, 1));
   return <canvas ref={canvas} role="img" aria-label={label}
-    width={Math.max(1, Math.round(region.width * scale))}
-    height={Math.max(1, Math.round(region.height * scale))}
+    width={pixelSize?.width ?? Math.max(1, Math.round(region.width * scale))}
+    height={pixelSize?.height ?? Math.max(1, Math.round(region.height * scale))}
     className="absolute inset-0 w-full h-full" />;
 }

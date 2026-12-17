@@ -9,7 +9,7 @@ import { ModalShell } from './ModalShell';
 import { CoverRegion } from './CoverRegion';
 import { coverGeometry, inferSpineMm, planCoverAdaptation } from '../core/cover/coverGeometry';
 import { drawCoverPanel, inspectWhiteEdges, sampleCoverColor } from '../infra/coverRenderer';
-import { coverPixelCrops, exportCoverCrops, exportBookMockup } from '../infra/coverExports';
+import { coverPixelCrops, exportCoverCrops, exportBookMockup, exportAdaptedCover } from '../infra/coverExports';
 import type { CoverPanel } from '../core/cover/coverGeometry';
 
 interface Props {
@@ -82,13 +82,15 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
   const [whiteEdgeHint, setWhiteEdgeHint] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
   const [advanced, setAdvanced] = useState(false);
+  const [detailPosition, setDetailPosition] = useState(50);
+  const [detailOriginal, setDetailOriginal] = useState(false);
   const [picking, setPicking] = useState<'color' | 'endColor' | null>(null);
   const [panelImages, setPanelImages] = useState<Partial<Record<CoverPanel, HTMLImageElement>>>({});
   const ownedUrlsRef = useRef<string[]>([]);
 
   const cover: CoverMockupConfig = { ...DEFAULT_COVER, ...book.cover };
   const spineTextValue = cover.spineText !== undefined ? cover.spineText : book.meta.title;
-  const showSpineText = cover.showSpineText !== false && spineTextValue.trim().length > 0;
+  const showSpineText = (cover.mode === 'full-spread' ? book.cover?.showSpineText === true : cover.showSpineText !== false) && spineTextValue.trim().length > 0;
   const spineTextColor = cover.spineTextColor ?? '#ffffff';
   const spineTextSize = cover.spineTextSize ?? 10;
   const saddle = book.style.paper.binding === 'saddle-stitch';
@@ -277,11 +279,40 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
     }
   };
 
-  const handleExportMockup = async () => {
-    if (!spreadImage) return;
+  const handleExportAdapted = async (kind: 'spread' | 'zip' | CoverPanel) => {
+    const pixelHeight = cover.mode === 'full-spread' ? spreadImage?.naturalHeight
+      : panelImages.front?.naturalHeight ?? panelImages.back?.naturalHeight;
+    if (!pixelHeight || !sameTrim || (needsAdaptation && !confirmed)) return;
     setExporting(true);
     try {
-      await exportBookMockup(book.meta.title, { ...drawing, image: spreadImage });
+      await exportAdaptedCover(book.meta.title, {
+        ...drawing, geometry: plan?.target ?? sourceGeometry, adaptation: plan,
+        image: cover.mode === 'full-spread' ? spreadImage : undefined,
+      }, pixelHeight, cover.mode === 'full-spread' ? sourceGeometry.height : sourceH, kind);
+      onNotify('已导出适配成品');
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : '成品导出失败');
+    } finally { setExporting(false); }
+  };
+
+  const readyForAdaptedExport = sameTrim && hasSource &&
+    (cover.mode === 'full-spread' ? !!spreadImage : !!(panelImages.front || panelImages.back)) &&
+    (!needsAdaptation || confirmed);
+  const detailDrawing = detailOriginal ? originalDrawing : drawing;
+  const detailSpine = detailDrawing.geometry.panels.spine;
+  const detailHeight = Math.min(40, detailDrawing.geometry.height);
+  const detailRegion = {
+    x: Math.max(0, detailSpine.x - 3),
+    y: (detailDrawing.geometry.height - detailHeight) * detailPosition / 100,
+    width: Math.min(detailDrawing.geometry.width - Math.max(0, detailSpine.x - 3), detailSpine.width + 6),
+    height: detailHeight,
+  };
+
+  const handleExportMockup = async () => {
+    if (!readyForAdaptedExport) return;
+    setExporting(true);
+    try {
+      await exportBookMockup(book.meta.title, { ...drawing, geometry: plan?.target ?? sourceGeometry, adaptation: plan, image: cover.mode === 'full-spread' ? spreadImage : undefined });
       onNotify('已导出立体样机 PNG');
     } catch {
       onNotify('立体样机导出失败');
@@ -432,8 +463,8 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
               <Download className="w-3.5 h-3.5" />
               {exporting ? '生成中…' : '导出三视图 PNG'}
             </button>
-            {cover.mode === 'full-spread' && spreadImage && (
-              <button type="button" disabled={exporting} onClick={() => void handleExportMockup()}
+            {hasSource && (
+              <button type="button" disabled={exporting || !readyForAdaptedExport} onClick={() => void handleExportMockup()}
                 className="px-3 py-1.5 rounded-md border border-stone-300 bg-white hover:bg-stone-100 disabled:opacity-50">
                 导出立体样机
               </button>
@@ -560,7 +591,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                     }} className="w-16 rounded border border-stone-200 px-1.5 py-1" />
                 </label>
                 {fullUrl && Math.abs(spineMm - (cover.printerSpineMm ?? spec.estimatedSpineMm)) > 0.5 && (
-                  <p className="text-amber-700">画稿书脊为 {spineMm} mm，{cover.printerSpineMm !== undefined ? '印厂实测' : '书籍预估'}为 {cover.printerSpineMm ?? spec.estimatedSpineMm} mm。已按画稿尺寸预览，请在送印前核对。</p>
+                  <p className="text-amber-700">画稿书脊为 {spineMm} mm，{cover.printerSpineMm !== undefined ? '印厂实测' : '书籍预估'}为 {cover.printerSpineMm ?? spec.estimatedSpineMm} mm。已按目标尺寸预览，请在送印前核对。</p>
                 )}
                 {fullUrl && whiteEdgeHint && (
                   <p className="text-amber-700">图片四周可能有白边。反推结果可能包含白边，请核对画稿折痕位置。</p>
@@ -650,6 +681,26 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
               </section>
             )}
 
+            {hasSource && (
+              <section className="rounded-lg border border-stone-200 bg-white p-2.5 space-y-2">
+                <div className="font-medium text-stone-800">导出适配成品</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button type="button" disabled={exporting || !readyForAdaptedExport} onClick={() => void handleExportAdapted('spread')}
+                    className="rounded border px-2 py-1.5 disabled:opacity-40">展开 PNG</button>
+                  <button type="button" disabled={exporting || !readyForAdaptedExport} onClick={() => void handleExportAdapted('zip')}
+                    className="rounded border px-2 py-1.5 disabled:opacity-40">分面 ZIP</button>
+                  {([['back', '封底 PNG'], ['spine', '书脊 PNG'], ['front', '封面 PNG']] as const).map(([panel, label]) =>
+                    <button key={panel} type="button" disabled={exporting || !readyForAdaptedExport || (panel === 'spine' && targetSpineMm === 0)}
+                      onClick={() => void handleExportAdapted(panel)} className="rounded border px-2 py-1.5 disabled:opacity-40">{label}</button>)}
+                </div>
+                <p className="text-[10px] text-stone-500">{needsAdaptation && !confirmed
+                  ? '检查接缝并确认适配后可导出。' : '按原图像素密度渲染，展开图含出血，分面为成品尺寸。'}</p>
+                {needsAdaptation && <button type="button" onClick={() => {
+                  onUpdateCover({ adaptation: undefined }); setShowOriginal(false); setPicking(null);
+                }} className="underline text-stone-600">恢复默认适配</button>}
+              </section>
+            )}
+
             {/* 书脊文字自定义 */}
             {!saddle && <div className="rounded-lg border border-stone-200 bg-white p-2.5 space-y-2">
               <div className="flex items-center justify-between">
@@ -657,14 +708,14 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                 <label className="flex items-center gap-1 cursor-pointer text-[11px] text-stone-600">
                   <input
                     type="checkbox"
-                    checked={cover.showSpineText !== false}
+                    checked={cover.mode === 'full-spread' ? book.cover?.showSpineText === true : cover.showSpineText !== false}
                     onChange={(e) => onUpdateCover({ showSpineText: e.target.checked })}
                     className="accent-stone-900"
                   />
                   显示
                 </label>
               </div>
-              {cover.showSpineText !== false && (
+              {(cover.mode === 'full-spread' ? book.cover?.showSpineText === true : cover.showSpineText !== false) && (
                 <>
                   <input
                     type="text"
@@ -764,6 +815,25 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                 印厂展开裁切预览（红=出血 · 蓝=书脊）
               </button>
             </div>
+
+            {hasSource && (
+              <section className="mx-auto w-full max-w-[660px] rounded-lg border border-stone-200 bg-white p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-stone-800">书脊局部放大</span>
+                  <button type="button" onClick={() => setDetailOriginal(v => !v)} className="rounded border px-2 py-1">
+                    {detailOriginal ? '查看适配' : '查看原稿'}
+                  </button>
+                </div>
+                <div className="relative mx-auto h-[220px] w-full max-w-[360px] overflow-hidden bg-stone-100">
+                  <CoverRegion image={cover.mode === 'full-spread' ? spreadImage : undefined} drawing={detailDrawing}
+                    region={detailRegion} pixelSize={{ width: 720, height: 440 }} label="书脊接缝局部放大" />
+                </div>
+                <label className="flex items-center gap-2 text-stone-600">查看位置
+                  <input type="range" min={0} max={100} value={detailPosition} onChange={e => setDetailPosition(Number(e.target.value))} className="flex-1" />
+                </label>
+                <p className="text-[10px] text-stone-500">横向放大显示接缝，比例仅供检查。</p>
+              </section>
+            )}
 
             {tab === 'triview' ? (
               <div className="space-y-6 my-auto">
@@ -1006,7 +1076,7 @@ export function CoverPreviewModal({ open, book, spec, onUpdateCover, onClose, on
                   </span>
                 </div>
                 <div className="text-[11px] text-stone-600 font-mono">
-                  红色虚线外侧为 {bleed}mm 裁切出血区 · 蓝色虚线间为画稿书脊区（重要文字/人脸请远离红线与蓝线至少 5mm）
+                  红色虚线外侧为 {bleed}mm 裁切出血区 · 蓝色虚线间为{showOriginal ? '画稿' : '预览'}书脊区（重要文字/人脸请远离红线与蓝线至少 5mm）
                 </div>
               </div>
             )}
