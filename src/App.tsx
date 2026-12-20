@@ -518,14 +518,12 @@ export default function App() {
   };
 
   const toggleSinglePage = () => {
-    const views = pageViews(activeBook.style.toc, 1, singlePage);
-    const nextViews = pageViews(activeBook.style.toc, 1, !singlePage);
-    const visiblePage = spread < views.frontViews
-      ? (singlePage ? spread + 1 : 1)
-      : Math.min(totalPages, views.frontPages + views.bodyIndex(spread) + (singlePage ? 1 : 2));
+    const views = pageViews(activeBook.style.toc, 1, singlePage, activeBook.colophon);
+    const nextViews = pageViews(activeBook.style.toc, 1, !singlePage, activeBook.colophon);
+    const visiblePage = Math.min(Math.max(1, totalPages), views.firstPageOfView(spread));
     const bodyPages = Math.max(0, totalPages - views.frontPages);
     setTotalSpreads(nextViews.viewCount(bodyPages));
-    setSpread(nextViews.viewForPage(Math.max(1, visiblePage)));
+    setSpread(nextViews.viewForPage(visiblePage));
     setSinglePage(!singlePage);
   };
 
@@ -926,9 +924,10 @@ export default function App() {
       });
       const copy = new Uint8Array(pdfBytes.byteLength);
       copy.set(pdfBytes);
-      const views = pageViews(book.style.toc, grid.foldPanels, singlePage);
-      const initialPage = fromCanvas && !grid.isFold && spread >= views.frontViews
-        ? views.frontPages + views.bodyIndex(spread) + 1 : 1;
+      const views = pageViews(book.style.toc, grid.foldPanels, singlePage, book.colophon);
+      const initialPage = fromCanvas && !grid.isFold
+        ? Math.min(Math.max(1, totalPages), views.firstPageOfView(spread))
+        : 1;
       setPdfProof({
         book, blocks, initialPage,
         blob: new Blob([copy], { type: 'application/pdf' }),
@@ -1354,6 +1353,7 @@ export default function App() {
                   decorUploadUrls={decorUploadUrls}
                   wordCounts={wordCounts}
                   spread={spread}
+                  singlePage={singlePage}
                   isFold={grid.isFold}
                   pageMasterMeta={PAGE_MASTER_META}
                   getLinkedMasterClasses={getChapterLinkedMasterClasses}
@@ -1373,12 +1373,24 @@ export default function App() {
                   onOpenIllustration={(target) => {
                     setIllustrationTarget(target);
                   }}
-                  onToggleToc={(enabled) => {
-                    store.updateStyle((s) => { s.toc.enabled = enabled; });
-                    if (!enabled) setSpread(0);
-                    notify(enabled ? '已恢复书前目录页' : '已隐藏书前目录页（可随时恢复）');
+                  onUpdateToc={(patch) => {
+                    store.updateStyle((s) => {
+                      Object.assign(s.toc, patch);
+                    });
+                    if (patch.enabled === false) {
+                      setSpread(0);
+                      notify('已关闭书前目录页（可随时在左侧「书前页」重新勾选）');
+                    } else if (patch.enabled === true) {
+                      notify('已启用书前目录页');
+                    } else if (patch.titlePageEnabled === false) {
+                      setSpread(0);
+                      notify('已关闭前置扉页（可随时在左侧「书前页」重新勾选）');
+                    } else if (patch.titlePageEnabled === true) {
+                      notify('已开启前置扉页 / 书名标题页');
+                    }
                   }}
                   onOpenColophon={() => setColophonOpen(true)}
+                  onOpenCoverPreview={() => setCoverOpen(true)}
                   onRemoveIllustration={(chId, blkId) => {
                     const chBlocks = blocksMap[chId] ?? [];
                     store.setChapterBlocks(chId, chBlocks.filter((b) => b.id !== blkId));
@@ -1811,32 +1823,8 @@ export default function App() {
             {inspTab === 'chrome' && (
               <div className="space-y-3.5">
                 {!grid.isFold && (
-                  <div className="p-2.5 rounded-lg bg-stone-50 border border-stone-200 space-y-2">
-                    <div className="font-medium">目录页</div>
-                    <label className="flex items-center justify-between cursor-pointer text-stone-700">
-                      <span>显示书前目录页（短篇可关闭）</span>
-                      <input
-                        type="checkbox"
-                        checked={activeBook.style.toc.enabled}
-                        onChange={(e) => {
-                          const enabled = e.target.checked;
-                          store.updateStyle((s) => { s.toc.enabled = enabled; });
-                          if (!enabled) setSpread(0);
-                        }}
-                        className="accent-stone-900"
-                      />
-                    </label>
-                    {activeBook.style.toc.enabled && (
-                      <label className="flex items-center justify-between cursor-pointer text-stone-600">
-                        <span>目录背面留白页</span>
-                        <input
-                          type="checkbox"
-                          checked={activeBook.style.toc.versoBlank}
-                          onChange={(e) => store.updateStyle((s) => { s.toc.versoBlank = e.target.checked; })}
-                          className="accent-stone-900"
-                        />
-                      </label>
-                    )}
+                  <div className="p-2.5 rounded-lg bg-stone-50 border border-stone-200 flex items-center justify-between text-[11px] text-stone-600">
+                    <span>扉页、目录、刊本信息与封面三视图已集中到左侧「目录 → 书前页」。</span>
                   </div>
                 )}
                 <div className="p-2.5 rounded-lg bg-stone-50 border border-stone-200 space-y-2.5">

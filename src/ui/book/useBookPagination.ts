@@ -139,7 +139,7 @@ export function useBookPagination(
     const nextStarts: PaginatedChapterStart[] = [];
     let curPage: PaginatedPage | null = null;
     const fnReservePx = book.style.headerFooter.showFootnote ? +(15 * mm).toFixed(1) : 0;
-    const views = pageViews(book.style.toc, grid.foldPanels, singlePage);
+    const views = pageViews(book.style.toc, grid.foldPanels, singlePage, book.colophon);
     const startOffsetPage = views.frontPages + 1;
 
     // 折页开启「第 1 折留作封面」时，只空出第 1 个折面（整张纸的 1/N），正文紧接着从第 2 折起排
@@ -156,27 +156,7 @@ export function useBookPagination(
       });
     }
 
-    // 刊本信息 / Staff 页：若目录背面不可用，作为独立前页置于正文第一章之前
     const colophon = book.colophon;
-    const colophonUsesTocVerso =
-      !grid.isFold &&
-      colophon?.enabled === true &&
-      colophon.placement === 'toc-verso' &&
-      book.style.toc.enabled &&
-      book.style.toc.versoBlank;
-    if (!grid.isFold && colophon?.enabled && colophon.placement === 'toc-verso' && !colophonUsesTocVerso) {
-      nextPages.push({
-        pageNumber: startOffsetPage + nextPages.length,
-        chapterId: '__colophon__',
-        chapterTitle: colophon.heading || '刊本信息',
-        chapterTags: [],
-        isChapterStart: true,
-        isColophonPage: true,
-        hideHeader: true,
-        masterClass: 'front-toc',
-        columns: Array.from({ length: colCount }, () => []),
-      });
-    }
 
     const openPage = (
       chId: string,
@@ -633,8 +613,13 @@ export function useBookPagination(
     book.style.templateId,
     book.style.typography,
     book.style.headerFooter.showFootnote,
-    book.style.toc,
-    book.colophon,
+    book.style.toc.enabled,
+    book.style.toc.versoBlank,
+    book.style.toc.titlePageEnabled,
+    book.style.toc.titlePageVersoBlank,
+    book.colophon?.enabled,
+    book.colophon?.placement,
+    book.colophon?.heading,
     formatInlineCollapsed,
     grid.columns,
     grid.foldPanels,

@@ -7,7 +7,9 @@ import type {
   ColophonPlacement,
   ContentBlock,
 } from '../core/schema/types';
+import { buildFrontMatterSlots } from '../core/grid/pageViews';
 import {
+  colophonUsesTocVerso,
   createDefaultColophon,
   extractIllustratorsFromBlocks,
 } from '../core/print/colophon';
@@ -103,8 +105,10 @@ export function ColophonModal({
     onClose();
   };
 
-  const usesTocVerso =
-    draft.placement === 'toc-verso' && book.style.toc.enabled && book.style.toc.versoBlank;
+  const usesTocVerso = colophonUsesTocVerso(book.style.toc, draft, false);
+  const colophonVersoPage = usesTocVerso
+    ? buildFrontMatterSlots(book.style.toc, draft, false).find((s) => s.kind === 'colophon')?.pageNumber
+    : undefined;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -150,9 +154,9 @@ export function ColophonModal({
             </select>
           </div>
 
-          {draft.enabled && usesTocVerso && (
+          {draft.enabled && usesTocVerso && colophonVersoPage !== undefined && (
             <div className="text-[11px] text-stone-500 -mt-2 px-1">
-              当前将直接排在目录背面（p.2），不增加额外页数，也不影响第一章从奇数右页起排。
+              当前将直接排在目录背面（p.{colophonVersoPage}），不增加额外页数，也不影响第一章从奇数右页起排。
             </div>
           )}
 

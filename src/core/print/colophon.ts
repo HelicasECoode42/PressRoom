@@ -63,3 +63,29 @@ export function getVisibleColophonRows(colophon?: ColophonConfig): ColophonRow[]
     .map((r) => ({ label: r.label.trim(), value: r.value.trim() }))
     .filter((r) => r.label.length > 0 && r.value.length > 0);
 }
+
+/** 统一判定 Staff 页是否直接取代「目录背面留白页」（预览 / 分页 / PDF / 弹窗共用） */
+export function colophonUsesTocVerso(
+  toc: BookProject['style']['toc'],
+  colophon: ColophonConfig | undefined,
+  isFold: boolean,
+): boolean {
+  return (
+    !isFold &&
+    colophon?.enabled === true &&
+    colophon.placement === 'toc-verso' &&
+    toc.enabled &&
+    toc.versoBlank
+  );
+}
+
+/** 返回 Staff 页当前实际放置位置的简短中文标签 */
+export function describeColophonPlacement(
+  toc: BookProject['style']['toc'],
+  colophon: ColophonConfig | undefined,
+  isFold: boolean,
+): string {
+  if (!colophon?.enabled) return '未启用';
+  if (colophon.placement === 'back-matter') return '书末版权页';
+  return colophonUsesTocVerso(toc, colophon, isFold) ? '目录背面' : '正文前页';
+}

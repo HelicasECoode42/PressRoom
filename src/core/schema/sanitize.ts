@@ -333,6 +333,10 @@ export function sanitizeStyle(raw: unknown, fallback: BookStyle = createStandard
   merged.toc.title = safeText(merged.toc.title, '目 录', 60);
   merged.toc.subtitle = safeText(merged.toc.subtitle, '', 120);
   merged.toc.style = pickEnum(merged.toc.style, TOC_STYLES, 'standard');
+  merged.toc.titlePageEnabled = merged.toc.titlePageEnabled === true;
+  merged.toc.titlePageVersoBlank = merged.toc.titlePageVersoBlank !== false;
+  merged.toc.titlePageTitle = typeof merged.toc.titlePageTitle === 'string' ? safeText(merged.toc.titlePageTitle, '', 80) : '';
+  merged.toc.titlePageSubtitle = typeof merged.toc.titlePageSubtitle === 'string' ? safeText(merged.toc.titlePageSubtitle, '', 120) : '';
 
   for (const roleId of Object.keys(fallback.roles) as TextRoleId[]) {
     merged.roles[roleId] = sanitizeRoleToken(merged.roles?.[roleId], fallback.roles[roleId]);

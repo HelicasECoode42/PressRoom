@@ -94,6 +94,12 @@ describe('Typst WASM real PDF compilation', () => {
       project.style.roles.chapterTitle.trackingEm = 0.15;
       project.style.roles.body.align = 'right';
       project.style.margins.mirrorOddEven = false;
+      if (tpl.id === templates[0].id) {
+        project.style.toc.titlePageEnabled = true;
+        project.style.toc.titlePageVersoBlank = true;
+        project.style.toc.titlePageTitle = '自定义扉页书名';
+        project.style.toc.titlePageSubtitle = '副标题 · 2026';
+      }
 
       const typ = generateTypstSource(project, { 'ch-1': blocks }, { includeBleed: true });
       compiler.reset_shadow();

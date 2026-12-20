@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { calculateGridMetrics, estimateSpineMm } from '../grid/gridCalculator';
-import { pageViews } from '../grid/pageViews';
+import { buildFrontMatterSlots, pageViews } from '../grid/pageViews';
+import { colophonUsesTocVerso, describeColophonPlacement } from '../print/colophon';
 import { countBodyWords } from '../text/wordCount';
 import { allowsColumnBreak } from '../text/lineBreak';
 import {
@@ -108,6 +109,57 @@ describe('PressRoom L3 Core Domain', () => {
         }
       }
     });
+
+  it('includes optional title page and blank verso in frontPages', () => {
+    const base = createStandardStyle().toc;
+    const withTitleVerso = pageViews({ ...base, enabled: true, versoBlank: true, titlePageEnabled: true, titlePageVersoBlank: true }, 1, false);
+    expect(withTitleVerso.titlePages).toBe(2);
+    expect(withTitleVerso.tocPages).toBe(2);
+    expect(withTitleVerso.frontPages).toBe(4);
+    expect(withTitleVerso.viewForPage(1)).toBe(0);
+    expect(withTitleVerso.viewForPage(3)).toBe(1);
+    expect(withTitleVerso.viewForPage(5)).toBe(2);
+    expect(withTitleVerso.firstPageOfView(0)).toBe(1);
+    expect(withTitleVerso.firstPageOfView(1)).toBe(2);
+    expect(withTitleVerso.firstPageOfView(2)).toBe(4);
+    expect(withTitleVerso.viewCount(4)).toBe(5);
+
+    const withTitleOnly = pageViews({ ...base, enabled: true, versoBlank: true, titlePageEnabled: true, titlePageVersoBlank: false }, 1, false);
+    expect(withTitleOnly.titlePages).toBe(1);
+    expect(withTitleOnly.frontPages).toBe(3);
+
+    const folded = pageViews({ ...base, enabled: true, titlePageEnabled: true }, 3, false);
+    expect(folded.titlePages).toBe(0);
+    expect(folded.frontPages).toBe(0);
+
+    const colophonOn = {
+      enabled: true,
+      placement: 'toc-verso' as const,
+      layout: 'minimal' as const,
+      heading: '刊本信息',
+      rows: [],
+      notice: '',
+    };
+    const tocWithColophon = { ...base, enabled: true, versoBlank: true, titlePageEnabled: true, titlePageVersoBlank: true };
+    expect(colophonUsesTocVerso(tocWithColophon, colophonOn, false)).toBe(true);
+    expect(describeColophonPlacement(tocWithColophon, colophonOn, false)).toBe('目录背面');
+    expect(buildFrontMatterSlots(tocWithColophon, colophonOn, false).map((s) => `${s.pageNumber}:${s.kind}`)).toEqual([
+      '1:title',
+      '2:title-verso',
+      '3:toc',
+      '4:colophon',
+    ]);
+
+    const tocNoVerso = { ...tocWithColophon, versoBlank: false };
+    expect(colophonUsesTocVerso(tocNoVerso, colophonOn, false)).toBe(false);
+    expect(buildFrontMatterSlots(tocNoVerso, colophonOn, false).map((s) => `${s.pageNumber}:${s.kind}`)).toEqual([
+      '1:title',
+      '2:title-verso',
+      '3:toc',
+      '4:colophon',
+    ]);
+    expect(pageViews(tocNoVerso, 1, false, colophonOn).frontPages).toBe(4);
+  });
   it('calculates fixed bleed + auto-fill charsPerLine when body font shrinks', () => {
     const style = createStandardStyle();
     const g95 = calculateGridMetrics(style);

@@ -2,8 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { illustrationBox } from '../core/grid/illustration';
 import { calculateGridMetrics } from '../core/grid/gridCalculator';
 import { computeFoldSideLayout } from '../core/grid/foldLayout';
-import { getVisibleColophonRows } from '../core/print/colophon';
-import { pageViews } from '../core/grid/pageViews';
+import { buildFrontMatterSlots, pageViews } from '../core/grid/pageViews';
 import { matchesPageScope } from '../core/style/presets';
 import type {
   BookProject,
@@ -28,6 +27,12 @@ import { footnoteMark, renderInlineSliceToHtml } from '../core/text/inlineMarkdo
 import { InlineMarkdownSlice, type InlineRenderStyle } from './book/inlineDom';
 import { PageGuides } from './book/PageGuides';
 import { usePageTurn, type PageTurnSignal } from './book/usePageTurn';
+import {
+  ColophonPageView,
+  FrontMatterSlotView,
+  InsideCoverView,
+} from './book/FrontMatterPages';
+import { SpreadStatusBar } from './book/SpreadStatusBar';
 
 interface Props {
   book: BookProject;
@@ -305,7 +310,7 @@ export function BookSpreadCanvas({
         (pg) => pg.chapterId === pos.chapterId && pg.columns.some((col) => col.some((item) => item.blockId === pos.blockId && item.sliceStart <= pos.offset)),
       );
     if (!page) return false;
-    const index = pageViews(book.style.toc, grid.foldPanels, singlePage).viewForPage(page.pageNumber);
+    const index = pageViews(book.style.toc, grid.foldPanels, singlePage, book.colophon).viewForPage(page.pageNumber);
     if (index !== spread) {
       pendingPosition.current = pos;
       onSpreadChange(index);
@@ -771,7 +776,21 @@ export function BookSpreadCanvas({
     }
 
     if (pageObj.isColophonPage) {
-      return renderColophonPage(isRight, pageObj.pageNumber, pageObj.masterClass);
+      return (
+        <ColophonPageView
+          book={book}
+          grid={grid}
+          mm={mm}
+          isRight={isRight}
+          insideBleedMm={insideBleedMm}
+          outsideBleedMm={outsideBleedMm}
+          allFonts={allFonts}
+          pageNum={pageObj.pageNumber}
+          masterClass={pageObj.masterClass}
+          decor={renderDecorNodes(pageObj.pageNumber, pageObj.masterClass)}
+          guides={renderGuides(isRight)}
+        />
+      );
     }
 
     const headY = +((grid.bleedMm + Math.max(7, book.style.margins.topMm - 11)) * mm).toFixed(1);
@@ -1531,219 +1550,16 @@ export function BookSpreadCanvas({
     );
   };
 
-  // 刊本信息 / Staff 页渲染（与 Typst 1:1 同步，3 套原创极简版式）
-  const renderColophonPage = (isRight: boolean, pageNum = 2, masterClass: PageMasterClass = 'front-toc') => {
-    const colophon = book.colophon;
-    if (!colophon) return null;
-    const rows = getVisibleColophonRows(colophon);
-    const r = book.style.roles;
-    const inner = (insideBleedMm + book.style.margins.insideMm) * mm;
-    const outer = (outsideBleedMm + book.style.margins.outsideMm) * mm;
-    const mirrored = book.style.margins.mirrorOddEven;
-    const boxL = !mirrored || isRight ? inner : outer;
-    const boxR = !mirrored || isRight ? outer : inner;
-    const boxT = +((grid.bleedMm + book.style.margins.topMm) * mm).toFixed(2);
-    const boxB = +((grid.bleedMm + book.style.margins.bottomMm) * mm).toFixed(2);
-    const textFontClass = getFontCssClass(r.quote.fontId, allFonts);
-    const headingFontClass = getFontCssClass(r.chapterTitle.fontId, allFonts);
-    const basePt = colophon.fontSizePt ?? Math.max(8, r.quote.fontSizePt);
-    const rowPx = +(basePt * 0.352778 * mm).toFixed(2);
-    const titlePx = +(Math.max(10.5, basePt * 1.35) * 0.352778 * mm).toFixed(2);
-    const subPx = +(Math.max(6.8, basePt * 0.78) * 0.352778 * mm).toFixed(2);
-    const noticePx = +(Math.max(6.8, basePt * 0.84) * 0.352778 * mm).toFixed(2);
-    const accent = book.style.typography.accentColor;
-
-    const isMinimal = colophon.layout === 'minimal';
-    const isSidebar = colophon.layout === 'sidebar';
-    const vAlign = colophon.verticalAlign ?? 'center';
-    const justifyClass =
-      vAlign === 'top' ? 'justify-start' : vAlign === 'bottom' ? 'justify-end' : 'justify-center';
-
-    return (
-      <>
-        <div
-          className={`page-inner relative z-10 h-full flex flex-col ${justifyClass} ${isMinimal ? 'items-center' : ''}`}
-          style={{ padding: `${boxT}px ${boxR}px ${boxB}px ${boxL}px`, color: r.body.color }}
-        >
-          <div
-            className={isMinimal ? 'w-[82%] max-w-full' : 'w-full'}
-            style={{
-              paddingTop: vAlign === 'top' ? `${+(8 * mm).toFixed(1)}px` : undefined,
-              paddingBottom: vAlign === 'bottom' ? `${+(6 * mm).toFixed(1)}px` : undefined,
-            }}
-          >
-            {(colophon.heading || colophon.subtitle) && (
-              <div className={isMinimal ? 'mb-5 text-center' : 'mb-4'}>
-                {colophon.subtitle && (
-                  <div
-                    className="font-en-serif tracking-[0.26em] uppercase opacity-65"
-                    style={{ fontSize: `${subPx}px`, color: accent }}
-                  >
-                    {colophon.subtitle}
-                  </div>
-                )}
-                {colophon.heading && (
-                  <div
-                    className={`${headingFontClass} font-semibold tracking-[0.12em] mt-0.5`}
-                    style={{ fontSize: `${titlePx}px`, color: r.chapterTitle.color }}
-                  >
-                    {colophon.heading}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {rows.length > 0 && (
-              <div
-                className={textFontClass}
-                style={{
-                  fontSize: `${rowPx}px`,
-                  lineHeight: 1.85,
-                  color: r.quote.color,
-                  paddingLeft: isSidebar ? `${+(3.5 * mm).toFixed(1)}px` : undefined,
-                  borderLeft: isSidebar ? `1.5px solid ${accent}` : undefined,
-                  display: 'grid',
-                  gridTemplateColumns: 'auto minmax(0, 1fr)',
-                  columnGap: `${+(4.5 * mm).toFixed(1)}px`,
-                  rowGap: `${+(1.2 * mm).toFixed(1)}px`,
-                }}
-              >
-                {rows.map((row, i) => (
-                  <div key={i} className="contents">
-                    <span className="whitespace-nowrap opacity-80">
-                      {isSidebar ? row.label : `${row.label}：`}
-                    </span>
-                    <span className="min-w-0 break-words">{row.value}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {colophon.notice && (
-              <div
-                className={`${textFontClass} opacity-75`}
-                style={{
-                  marginTop: `${+(6 * mm).toFixed(1)}px`,
-                  paddingTop: colophon.layout === 'ruled' ? `${+(4 * mm).toFixed(1)}px` : undefined,
-                  borderTop: colophon.layout === 'ruled' ? `0.6px solid ${accent}88` : undefined,
-                  fontSize: `${noticePx}px`,
-                  lineHeight: 1.65,
-                  textAlign: isMinimal ? 'center' : 'left',
-                  whiteSpace: 'pre-wrap',
-                }}
-              >
-                {colophon.notice}
-              </div>
-            )}
-          </div>
-        </div>
-        {renderDecorNodes(pageNum, masterClass)}
-        {renderGuides(isRight)}
-      </>
-    );
-  };
-
-  // 目录页渲染
-  const renderTocPage = () => {
-    const fItem = +(3.4 * mm).toFixed(2);
-    const fTiny = +(2.6 * mm).toFixed(2);
-    const boxL = +((insideBleedMm + book.style.margins.insideMm) * mm).toFixed(2);
-    const boxR = +((grid.bleedMm + book.style.margins.outsideMm) * mm).toFixed(2);
-    const boxT = +((grid.bleedMm + book.style.margins.topMm) * mm).toFixed(2);
-    const boxB = +((grid.bleedMm + book.style.margins.bottomMm) * mm).toFixed(2);
-    const titleFontClass = getFontCssClass(book.style.roles.chapterTitle.fontId, allFonts);
-
-    return (
-      <>
-        <div className="page-inner relative z-10 h-full" style={{ padding: `${boxT}px ${boxR}px ${boxB}px ${boxL}px` }}>
-          {book.style.toc.style === 'modern-serif' ? (
-            <div className="h-full flex flex-col justify-between py-2">
-              <div>
-                <div
-                  className="font-en-serif italic leading-none tracking-tight"
-                  style={{ fontSize: `${(11.2 * mm).toFixed(1)}px`, color: book.style.typography.accentColor }}
-                >
-                  {book.style.toc.title}
-                </div>
-                <div className="flex items-center gap-2 mt-2.5 mb-8">
-                  <span className="w-1.5 h-1.5 rounded-full border" style={{ borderColor: book.style.typography.accentColor }} />
-                  <div className="flex-1 border-b border-dashed" style={{ borderColor: book.style.typography.accentColor }} />
-                  <span className="font-en-serif tracking-[0.22em] text-[#888]" style={{ fontSize: `${fTiny}px` }}>
-                    {book.style.toc.subtitle}
-                  </span>
-                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: book.style.typography.accentColor }} />
-                </div>
-                <div className="space-y-3 font-serif-sc text-[#222]" style={{ fontSize: `${fItem}px` }}>
-                  {chapterStarts.filter((c) => !c.hideInToc).map((c, idx) => (
-                    <div key={c.chapterId} className="flex justify-between gap-2">
-                      <span>
-                        {!book.meta.hideChapterNumber && (
-                          <span className="font-en-serif mr-2.5 inline-block w-4" style={{ color: book.style.typography.accentColor }}>
-                            {c.number || idx + 1}
-                          </span>
-                        )}
-                        {c.title}
-                        {book.isAnthology && c.author && <span className="text-[#888] ml-2 text-[0.82em]">· {c.author}</span>}
-                      </span>
-                      <span className="font-en-serif text-[#777]">{String(c.pageNumber).padStart(2, '0')}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="font-en-serif tracking-[0.2em] text-[#999] uppercase" style={{ fontSize: `${fTiny}px` }}>
-                {book.meta.title}
-              </div>
-            </div>
-          ) : (
-            <div className="h-full flex flex-col justify-between py-2">
-              <div>
-                <div className="text-center mb-8 mt-2">
-                  <div
-                    className={`${titleFontClass} tracking-[0.45em]`}
-                    style={{ fontSize: `${(5.0 * mm).toFixed(1)}px`, color: book.style.typography.accentColor, fontWeight: 600 }}
-                  >
-                    {book.style.toc.title}
-                  </div>
-                  <div className="font-en-serif tracking-[0.28em] text-[#999] mt-1" style={{ fontSize: `${fTiny}px` }}>
-                    {book.style.toc.subtitle}
-                  </div>
-                </div>
-                <div className="space-y-3 font-serif-sc text-[#222]" style={{ fontSize: `${fItem}px` }}>
-                  {chapterStarts.filter((c) => !c.hideInToc).map((c, idx) => (
-                    <div key={c.chapterId} className="flex items-baseline gap-2">
-                      <span>
-                        {!book.meta.hideChapterNumber ? `${CN_NUMS[idx + 1] ?? idx + 1}　` : ''}{c.title}
-                        {book.isAnthology && c.author && <span className="text-[#888] ml-1.5 text-[0.82em]">({c.author})</span>}
-                      </span>
-                      <span className="flex-1 border-b border-dotted border-[#ccc]" />
-                      <span className="font-mono text-[#777]" style={{ fontSize: `${fTiny}px` }}>
-                        {c.pageNumber}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="text-center text-[#aaa] font-serif-sc" style={{ fontSize: `${fTiny}px` }}>
-                页码随正文增删自动重算
-              </div>
-            </div>
-          )}
-        </div>
-        {renderDecorNodes(2, 'front-toc')}
-        {renderGuides(true)}
-      </>
-    );
-  };
-
-  const views = pageViews(book.style.toc, grid.foldPanels, singlePage);
+  const views = pageViews(book.style.toc, grid.foldPanels, singlePage, book.colophon);
+  const frontSlots = buildFrontMatterSlots(book.style.toc, book.colophon, grid.isFold);
   const totalSpreads = views.viewCount(pages.length);
   const safeSpread = Math.min(spread, totalSpreads - 1);
   usePageTurn({ container: bookContainerRef, left: leftPageRef, right: rightPageRef }, pageTurnSignal, safeSpread, book.style, singlePage);
   const totalPhysicalPages = views.frontPages + pages.length;
   const showingToc = !views.twoPageBook && safeSpread < views.frontViews;
-  const singleBlank = singlePage && showingToc && safeSpread === 1;
   const leftPageNum = views.twoPageBook ? (safeSpread === 0 ? null : safeSpread * 2) : null;
   const rightPageNum = views.twoPageBook ? safeSpread * 2 + 1 : null;
+  const singleFrontPageNum = singlePage && showingToc ? safeSpread + 1 : null;
   const bodyIdxL = views.bodyIndex(safeSpread);
   const pageL = views.twoPageBook
     ? (leftPageNum !== null && leftPageNum > views.frontPages ? (pages[leftPageNum - views.frontPages - 1] ?? null) : null)
@@ -1752,36 +1568,27 @@ export function BookSpreadCanvas({
     ? (rightPageNum !== null && rightPageNum > views.frontPages ? (pages[rightPageNum - views.frontPages - 1] ?? null) : null)
     : showingToc ? null : (pages[bodyIdxL + 1] ?? null);
 
+  const frontPageLabel = (pageNum: number) => frontSlots.find((slot) => slot.pageNumber === pageNum)?.label ?? '';
+
   const renderSpreadSlot = (pageNum: number | null, isRight: boolean) => {
-    if (pageNum === null) {
-      return (
-        <div
-          className="page-inner relative z-10 h-full flex items-center justify-center tracking-[0.25em] text-[#d2cdc4] font-serif-sc select-none"
-          style={{ fontSize: `${+(7.2 * 0.352778 * mm).toFixed(2)}px` }}
-        >
-          封二
-        </div>
-      );
-    }
+    if (pageNum === null) return <InsideCoverView mm={mm} />;
     if (pageNum > totalPhysicalPages) return null;
-    if (pageNum === 1 && book.style.toc.enabled && !grid.isFold) {
-      return renderTocPage();
-    }
-    if (pageNum === 2 && book.style.toc.enabled && book.style.toc.versoBlank && !grid.isFold) {
-      if (book.colophon?.enabled && book.colophon.placement === 'toc-verso') {
-        return renderColophonPage(false, 2, 'front-toc');
-      }
+    const frontSlot = frontSlots.find((slot) => slot.pageNumber === pageNum);
+    if (frontSlot) {
       return (
-        <>
-          <div
-            className="page-inner relative z-10 h-full flex items-center justify-center tracking-[0.25em] text-[#bcb7ae] font-serif-sc"
-            style={{ fontSize: `${+(7.6 * 0.352778 * mm).toFixed(2)}px` }}
-          >
-            留白页
-          </div>
-          {renderDecorNodes(1, 'front-toc')}
-          {renderGuides(false)}
-        </>
+        <FrontMatterSlotView
+          slot={frontSlot}
+          book={book}
+          grid={grid}
+          mm={mm}
+          isRight={isRight}
+          insideBleedMm={insideBleedMm}
+          outsideBleedMm={outsideBleedMm}
+          allFonts={allFonts}
+          chapterStarts={chapterStarts}
+          decor={renderDecorNodes(pageNum, 'front-toc')}
+          guides={renderGuides(isRight)}
+        />
       );
     }
     const bodyPage = pages[pageNum - views.frontPages - 1] ?? null;
@@ -1923,13 +1730,9 @@ export function BookSpreadCanvas({
             >
               {views.twoPageBook ? (
                 renderSpreadSlot(rightPageNum, true)
-              ) : singleBlank ? (
-                book.colophon?.enabled && book.colophon.placement === 'toc-verso' ? (
-                  renderColophonPage(false, 2, 'front-toc')
-                ) : (
-                  <div className="grid h-full place-items-center text-stone-400">留白页</div>
-                )
-              ) : showingToc ? renderTocPage() : singlePage
+              ) : singleFrontPageNum !== null ? (
+                renderSpreadSlot(singleFrontPageNum, singleFrontPageNum % 2 === 1)
+              ) : singlePage
                 ? renderBodyPage(pageL, (pageL?.pageNumber ?? 1) % 2 === 1) : renderBodyPage(pageR, true)}
             </div>
           </div>
@@ -1945,48 +1748,28 @@ export function BookSpreadCanvas({
         </button>
       </div>
 
-      {/* 可拖动快速跳转进度条与实时规格（一拖直达任意页，首尾查阅更顺手） */}
-      <div className="flex flex-wrap items-center justify-center gap-2.5 text-[11px] text-stone-500">
-        <div className="flex items-center gap-2">
-          <input
-            type="range"
-            aria-label="拖动快速翻页"
-            min={0}
-            max={Math.max(0, totalSpreads - 1)}
-            step={1}
-            value={safeSpread}
-            disabled={totalSpreads <= 1}
-            onChange={(e) => onSpreadChange(Number(e.target.value), 'pointer')}
-            className="w-28 sm:w-36 studio-range cursor-pointer disabled:opacity-40"
-          />
-          <span className="font-mono text-stone-600 tabular-nums">
-            {safeSpread + 1} / {Math.max(1, totalSpreads)}
-          </span>
-        </div>
-        <span className="text-stone-300">|</span>
-        <span className="font-mono text-stone-800">
-          {grid.isFold && foldSide
+      <SpreadStatusBar
+        safeSpread={safeSpread}
+        totalSpreads={totalSpreads}
+        totalPhysicalPages={totalPhysicalPages}
+        grid={grid}
+        onSpreadChange={onSpreadChange}
+        readoutLabel={
+          grid.isFold && foldSide
             ? `${foldSide.sideLabel} · 第 ${safeSpread + 1} 面`
             : views.twoPageBook
               ? (() => {
                   const hasL = leftPageNum !== null && leftPageNum <= totalPhysicalPages;
                   const hasR = rightPageNum !== null && rightPageNum <= totalPhysicalPages;
                   const range = hasL && hasR ? `第 ${leftPageNum}–${rightPageNum} 页` : hasL ? `第 ${leftPageNum} 页` : `第 ${rightPageNum} 页`;
-                  const label = pageL?.chapterTitle || pageR?.chapterTitle || (leftPageNum === 2 && book.colophon?.enabled && book.colophon.placement === 'toc-verso' ? '刊本信息' : '目录');
+                  const label = pageL?.chapterTitle || pageR?.chapterTitle || frontPageLabel(rightPageNum ?? 1) || (leftPageNum !== null ? frontPageLabel(leftPageNum) : '');
                   return `${range} · ${label}`;
                 })()
-              : showingToc
-                ? singleBlank ? (book.colophon?.enabled && book.colophon.placement === 'toc-verso' ? '第 2 页 · 刊本信息' : '第 2 页 · 留白') : '第 1 页 · 目录'
-                : `第 ${pageL?.pageNumber ?? '—'}${!singlePage && pageR ? '–' + pageR.pageNumber : ''} 页 · ${pageL?.chapterTitle ?? ''}`}
-        </span>
-        <span className="text-stone-300">·</span>
-        <span>
-          {grid.isFold
-            ? `单折 ${grid.trimWidthMm}×${grid.trimHeightMm}mm`
-            : `${grid.trimWidthMm}×${grid.trimHeightMm}mm (+${grid.bleedMm}mm出血)`}
-          {' '}· {grid.columns === 2 ? '双栏' : '单栏'}版心 {grid.typeBoxWidthMm}mm · 约 {grid.charsPerLine} 字/行 · 共 {totalPhysicalPages} 页
-        </span>
-      </div>
+              : singleFrontPageNum !== null
+                ? `第 ${singleFrontPageNum} 页 · ${frontPageLabel(singleFrontPageNum)}`
+                : `第 ${pageL?.pageNumber ?? '—'}${!singlePage && pageR ? '–' + pageR.pageNumber : ''} 页 · ${pageL?.chapterTitle ?? ''}`
+        }
+      />
     </div>
   );
 }

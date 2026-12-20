@@ -170,6 +170,14 @@ export interface BookStyle {
     title: string;
     subtitle: string;
     style: 'standard' | 'modern-serif';
+    /** 可选前置扉页 / 书名标题页（排在目录之前，默认关闭） */
+    titlePageEnabled?: boolean;
+    /** 扉页背面留白（与 titlePageEnabled 配合，确保后续页从奇数右页起排） */
+    titlePageVersoBlank?: boolean;
+    /** 扉页自定义主标题（留空时自动跟随 book.meta.title） */
+    titlePageTitle?: string;
+    /** 扉页副标题 / 题词（可选） */
+    titlePageSubtitle?: string;
   };
   /** 11 类核心文本角色（roles.body.fontSizePt 与版心严格单源联动） */
   roles: Record<TextRoleId, TextRoleToken>;

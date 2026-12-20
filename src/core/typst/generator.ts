@@ -1,7 +1,7 @@
 import { illustrationBox } from '../grid/illustration';
 import { calculateGridMetrics } from '../grid/gridCalculator';
 import { computeFoldSideLayout } from '../grid/foldLayout';
-import { getVisibleColophonRows } from '../print/colophon';
+import { colophonUsesTocVerso as isColophonTocVerso, getVisibleColophonRows } from '../print/colophon';
 import { chapterAuthor } from '../text/chapterAuthor';
 import { BUILTIN_FONTS } from '../style/presets';
 import type { BookProject, ContentBlock, DecorationLayer, PageScopeRule } from '../schema/types';
@@ -457,12 +457,41 @@ export function generateTypstSource(
     ];
   };
 
-  const colophonUsesTocVerso =
-    !grid.isFold &&
-    project.colophon?.enabled === true &&
-    project.colophon.placement === 'toc-verso' &&
-    style.toc.enabled &&
-    style.toc.versoBlank;
+  const colophonUsesTocVerso = isColophonTocVerso(style.toc, project.colophon, grid.isFold);
+
+  // 可选前置扉页 / 书名标题页（排在目录之前，N 折页模式下跳过）
+  if (style.toc.titlePageEnabled && !grid.isFold) {
+    const tpTitle = (style.toc.titlePageTitle?.trim() || project.meta.title || '未命名作品').trim();
+    const tpSubtitle = (style.toc.titlePageSubtitle?.trim() || '').trim();
+    const tpAuthor = (!project.meta.hidePersonalByline && project.meta.author?.trim()) ? project.meta.author.trim() : '';
+    lines.push(
+      `#page(columns: 1, header: none, footer: none, background: ${frontBg}, foreground: ${frontFg})[`,
+      `  #set par(first-line-indent: 0em)`,
+      `  #v(1.2fr)`,
+      `  #align(center)[`,
+      `    #text(font: ${titleFontTuple}, size: ${Math.max(16, Math.round(style.roles.chapterTitle.fontSizePt * 1.45))}pt, weight: "${mapTypstWeight(style.roles.chapterTitle.fontWeight)}", tracking: 0.14em, fill: rgb("${style.roles.chapterTitle.color}"))[${escapeTypstText(tpTitle)}]`,
+      ...(tpSubtitle
+        ? [
+            `    #v(4mm)`,
+            `    #line(length: 14mm, stroke: 0.55pt + rgb("${style.typography.accentColor}").lighten(20%))`,
+            `    #v(4mm)`,
+            `    #text(font: ${quoteFontTuple}, size: ${Math.max(8.5, style.roles.quote.fontSizePt)}pt, tracking: 0.08em, fill: luma(42%))[${escapeTypstText(tpSubtitle)}]`,
+          ]
+        : []),
+      ...(tpAuthor
+        ? [
+            `    #v(10mm)`,
+            `    #text(font: ${authorFontTuple}, size: ${Math.max(8.5, style.roles.chapterAuthor.fontSizePt)}pt, tracking: 0.18em, fill: luma(35%))[${escapeTypstText(tpAuthor)}]`,
+          ]
+        : []),
+      `  ]`,
+      `  #v(1.8fr)`,
+      `]`,
+    );
+    if (style.toc.titlePageVersoBlank !== false) {
+      lines.push(`#page(header: none, footer: none, background: none, foreground: none)[]`);
+    }
+  }
 
   // 目录页（N 折页模式下跳过独立书册目录页）
   if (style.toc.enabled && !grid.isFold) {
