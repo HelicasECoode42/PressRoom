@@ -95,10 +95,17 @@ describe('PressRoom L3 Core Domain', () => {
       expect(views.frontPages).toBe(frontPages);
       expect(views.viewCount(7)).toBe(count);
       expect(views.viewForPage(7)).toBe(seventhView);
-      for (let i = 0; i < 7; i++) {
-        const first = views.bodyIndex(views.viewForPage(frontPages + i + 1));
-        expect(i).toBeGreaterThanOrEqual(first);
-        expect(i).toBeLessThan(first + views.pagesPerView);
+      if (views.twoPageBook) {
+        // Two-page book spreads align as [null | P1], [P2 | P3], [P4 | P5]...
+        expect(views.viewForPage(1)).toBe(0);
+        expect(views.viewForPage(2)).toBe(1);
+        expect(views.viewForPage(3)).toBe(1);
+      } else {
+        for (let i = 0; i < 7; i++) {
+          const first = views.bodyIndex(views.viewForPage(frontPages + i + 1));
+          expect(i).toBeGreaterThanOrEqual(first);
+          expect(i).toBeLessThan(first + views.pagesPerView);
+        }
       }
     });
   it('calculates fixed bleed + auto-fill charsPerLine when body font shrinks', () => {

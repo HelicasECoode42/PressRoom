@@ -1739,13 +1739,55 @@ export function BookSpreadCanvas({
   const totalSpreads = views.viewCount(pages.length);
   const safeSpread = Math.min(spread, totalSpreads - 1);
   usePageTurn({ container: bookContainerRef, left: leftPageRef, right: rightPageRef }, pageTurnSignal, safeSpread, book.style, singlePage);
-  const showingToc = safeSpread < views.frontViews;
-  const singleBlank = singlePage && showingToc && safeSpread === 1;
-  const bodyIdxL = views.bodyIndex(safeSpread);
-  const pageL = showingToc ? null : (pages[bodyIdxL] ?? null);
-  const pageR = showingToc ? null : (pages[bodyIdxL + 1] ?? null);
-
   const totalPhysicalPages = views.frontPages + pages.length;
+  const showingToc = !views.twoPageBook && safeSpread < views.frontViews;
+  const singleBlank = singlePage && showingToc && safeSpread === 1;
+  const leftPageNum = views.twoPageBook ? (safeSpread === 0 ? null : safeSpread * 2) : null;
+  const rightPageNum = views.twoPageBook ? safeSpread * 2 + 1 : null;
+  const bodyIdxL = views.bodyIndex(safeSpread);
+  const pageL = views.twoPageBook
+    ? (leftPageNum !== null && leftPageNum > views.frontPages ? (pages[leftPageNum - views.frontPages - 1] ?? null) : null)
+    : showingToc ? null : (pages[bodyIdxL] ?? null);
+  const pageR = views.twoPageBook
+    ? (rightPageNum !== null && rightPageNum > views.frontPages ? (pages[rightPageNum - views.frontPages - 1] ?? null) : null)
+    : showingToc ? null : (pages[bodyIdxL + 1] ?? null);
+
+  const renderSpreadSlot = (pageNum: number | null, isRight: boolean) => {
+    if (pageNum === null) {
+      return (
+        <div
+          className="page-inner relative z-10 h-full flex items-center justify-center tracking-[0.25em] text-[#d2cdc4] font-serif-sc select-none"
+          style={{ fontSize: `${+(7.2 * 0.352778 * mm).toFixed(2)}px` }}
+        >
+          封二
+        </div>
+      );
+    }
+    if (pageNum > totalPhysicalPages) return null;
+    if (pageNum === 1 && book.style.toc.enabled && !grid.isFold) {
+      return renderTocPage();
+    }
+    if (pageNum === 2 && book.style.toc.enabled && book.style.toc.versoBlank && !grid.isFold) {
+      if (book.colophon?.enabled && book.colophon.placement === 'toc-verso') {
+        return renderColophonPage(false, 2, 'front-toc');
+      }
+      return (
+        <>
+          <div
+            className="page-inner relative z-10 h-full flex items-center justify-center tracking-[0.25em] text-[#bcb7ae] font-serif-sc"
+            style={{ fontSize: `${+(7.6 * 0.352778 * mm).toFixed(2)}px` }}
+          >
+            留白页
+          </div>
+          {renderDecorNodes(1, 'front-toc')}
+          {renderGuides(false)}
+        </>
+      );
+    }
+    const bodyPage = pages[pageNum - views.frontPages - 1] ?? null;
+    return renderBodyPage(bodyPage, isRight);
+  };
+
   const foldSide = grid.isFold ? computeFoldSideLayout(book.style, safeSpread) : null;
   const pageAspect = `${grid.sheetWidthMm} / ${grid.sheetHeightMm}`;
 
@@ -1866,26 +1908,12 @@ export function BookSpreadCanvas({
             <div
               ref={leftPageRef}
               className={`page-sheet page-left ${singlePage ? 'hidden' : ''}`}
-              style={{ aspectRatio: pageAspect, background: book.style.paper.paperBgPreview }}
+              style={{
+                aspectRatio: pageAspect,
+                background: views.twoPageBook && leftPageNum === null ? '#efede8' : book.style.paper.paperBgPreview,
+              }}
             >
-              {singlePage ? null : showingToc ? (
-                book.colophon?.enabled && book.colophon.placement === 'toc-verso' && views.frontPages === 2 ? (
-                  renderColophonPage(false, 2, 'front-toc')
-                ) : (
-                  <>
-                    <div
-                      className="page-inner relative z-10 h-full flex items-center justify-center tracking-[0.25em] text-[#bcb7ae] font-serif-sc"
-                      style={{ fontSize: `${+(7.6 * 0.352778 * mm).toFixed(2)}px` }}
-                    >
-                      {views.frontPages === 2 ? '留白页' : ''}
-                    </div>
-                    {renderDecorNodes(1, 'front-toc')}
-                    {renderGuides(false)}
-                  </>
-                )
-              ) : (
-                renderBodyPage(pageL, false)
-              )}
+              {singlePage ? null : views.twoPageBook ? renderSpreadSlot(leftPageNum, false) : renderBodyPage(pageL, false)}
             </div>
 
             <div
@@ -1893,14 +1921,16 @@ export function BookSpreadCanvas({
               className="page-sheet page-right"
               style={{ aspectRatio: pageAspect, background: book.style.paper.paperBgPreview }}
             >
-              {singleBlank ? (
+              {views.twoPageBook ? (
+                renderSpreadSlot(rightPageNum, true)
+              ) : singleBlank ? (
                 book.colophon?.enabled && book.colophon.placement === 'toc-verso' ? (
                   renderColophonPage(false, 2, 'front-toc')
                 ) : (
                   <div className="grid h-full place-items-center text-stone-400">留白页</div>
                 )
               ) : showingToc ? renderTocPage() : singlePage
-                  ? renderBodyPage(pageL, (pageL?.pageNumber ?? 1) % 2 === 1) : renderBodyPage(pageR, true)}
+                ? renderBodyPage(pageL, (pageL?.pageNumber ?? 1) % 2 === 1) : renderBodyPage(pageR, true)}
             </div>
           </div>
         )}
@@ -1937,9 +1967,17 @@ export function BookSpreadCanvas({
         <span className="font-mono text-stone-800">
           {grid.isFold && foldSide
             ? `${foldSide.sideLabel} · 第 ${safeSpread + 1} 面`
-            : showingToc
-              ? singleBlank ? '第 2 页 · 留白' : !singlePage && views.frontPages === 2 ? '第 1–2 页 · 目录' : '第 1 页 · 目录'
-              : `第 ${pageL?.pageNumber ?? '—'}${!singlePage && pageR ? '–' + pageR.pageNumber : ''} 页 · ${pageL?.chapterTitle ?? ''}`}
+            : views.twoPageBook
+              ? (() => {
+                  const hasL = leftPageNum !== null && leftPageNum <= totalPhysicalPages;
+                  const hasR = rightPageNum !== null && rightPageNum <= totalPhysicalPages;
+                  const range = hasL && hasR ? `第 ${leftPageNum}–${rightPageNum} 页` : hasL ? `第 ${leftPageNum} 页` : `第 ${rightPageNum} 页`;
+                  const label = pageL?.chapterTitle || pageR?.chapterTitle || (leftPageNum === 2 && book.colophon?.enabled && book.colophon.placement === 'toc-verso' ? '刊本信息' : '目录');
+                  return `${range} · ${label}`;
+                })()
+              : showingToc
+                ? singleBlank ? (book.colophon?.enabled && book.colophon.placement === 'toc-verso' ? '第 2 页 · 刊本信息' : '第 2 页 · 留白') : '第 1 页 · 目录'
+                : `第 ${pageL?.pageNumber ?? '—'}${!singlePage && pageR ? '–' + pageR.pageNumber : ''} 页 · ${pageL?.chapterTitle ?? ''}`}
         </span>
         <span className="text-stone-300">·</span>
         <span>
