@@ -293,10 +293,13 @@ def check_layout(browser, reduced_motion):
     button("单页放大").click()
     single = canvas.locator(".page-right")
     page.wait_for_function("(() => { const w = document.querySelector('.single-mode .page-right')?.offsetWidth ?? 0; return w >= 280 && w <= 540; })()")
-    page.keyboard.press("ArrowLeft")
+    expect(single).to_contain_text("留白页")
+    page.keyboard.press("ArrowRight")
     expect(single).to_contain_text("版心与呼吸")
     page.keyboard.press("ArrowRight")
     expect(single).to_contain_text("模板与送印")
+    page.keyboard.press("ArrowLeft")
+    expect(single).to_contain_text("版心与呼吸")
     for label, width, height in [("B6 文库", 128, 182), ("A6 口袋", 105, 148),
                                  ("B5 大开", 182, 257), ("A5 标准", 148, 210)]:
         button(label).click()
